@@ -155,6 +155,10 @@ async function runDownload(onStep = () => {}, opts = {}) {
         browser = await puppeteer.launch(launchOptions);
 
         const page = await browser.newPage();
+        // PNB is slow; a long date range (e.g. from 1st April) can take minutes to build the result
+        const longRange = Boolean(opts.fromDate);
+        page.setDefaultTimeout(longRange ? 300000 : 60000);
+        page.setDefaultNavigationTimeout(longRange ? 300000 : 60000);
         const client = await page.target().createCDPSession();
         await client.send('Page.setDownloadBehavior', {
             behavior: 'allow',
@@ -251,12 +255,36 @@ async function runDownload(onStep = () => {}, opts = {}) {
             document.querySelector('#TransactionHistoryFG\\.FROM_TXN_DATE').value = value;
         }, toDateValue);
 
-        onStep('Fetching statement');
+        onStep(longRange ? `Fetching statement from ${toDateValue} (can take a few minutes)` : 'Fetching statement');
         console.log('Searching statement...');
         await page.click("#SEARCH");
 
         // Download
-        await page.waitForSelector("#TransactionHistoryFG\\.OUTFORMAT");
+        try {
+            await page.waitForSelector("#TransactionHistoryFG\\.OUTFORMAT");
+        } catch (err) {
+            // Surface PNB's own message (e.g. a date-range limit) and keep a screenshot for diagnosis
+            let pnbMessage = '';
+            try {
+                pnbMessage = await page.evaluate(() => {
+                    const sel = '.redbg, .errorMessage, .error, .errorCodeWrapper, [id*="ERROR"], [class*="error"], [class*="Error"]';
+                    return Array.from(document.querySelectorAll(sel))
+                        .map(e => (e.innerText || '').trim())
+                        .filter(t => t && t.length < 300)
+                        .slice(0, 2)
+                        .join(' | ');
+                });
+            } catch { /* page may be mid-navigation */ }
+            try {
+                const shot = path.join(rawDownloadPath, `pnb-error-${moment().format('YYYYMMDD-HHmmss')}.png`);
+                await page.screenshot({ path: shot, fullPage: true });
+                console.error('[PNB] Saved screenshot of failed search:', shot);
+            } catch { /* ignore */ }
+            const waited = Math.round((longRange ? 300000 : 60000) / 1000);
+            throw new Error(pnbMessage
+                ? `PNB said: ${pnbMessage}`
+                : `PNB did not return the statement within ${waited}s. Try a shorter range (e.g. from a later date).`);
+        }
         console.log('Initiating download...');
         await page.select("#TransactionHistoryFG\\.OUTFORMAT", "3"); // 3 = CSV?
         
@@ -270,7 +298,7 @@ async function runDownload(onStep = () => {}, opts = {}) {
         console.log('Waiting for file...');
         let newFile = null;
         let lastSize = -1;
-        for (let waited = 0; waited < 90; waited++) {
+        for (let waited = 0; waited < (longRange ? 300 : 90); waited++) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             const currentFiles = await fs.readdir(rawDownloadPath);
             if (currentFiles.some(x => x.endsWith('.crdownload'))) continue; // still writing
