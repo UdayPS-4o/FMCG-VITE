@@ -1,7 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useNavigate } from 'react-router-dom';
-import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
 import useAuth from "../../hooks/useAuth";
 import constants from '../../constants';
@@ -31,6 +30,117 @@ interface AttendanceRecord {
   source: 'app' | 'web';
 }
 
+type Lang = 'en' | 'hi';
+type LocState = 'checking' | 'ok' | 'denied' | 'unavailable';
+
+// Re-ask for location this often while it is still missing
+const LOCATION_REPROMPT_MS = 2 * 60 * 1000;
+const LANG_KEY = 'attendanceLang';
+
+const TEXT = {
+  en: {
+    pageTitle: 'Mark attendance',
+    loading: 'Loading...',
+    required: 'Mark your attendance to use the rest of the app',
+    stepLocation: 'Location',
+    stepSelfie: 'Selfie',
+    stepSubmit: 'Submit',
+    location: 'Location',
+    locOk: 'Detected',
+    locChecking: 'Checking...',
+    locDenied: 'Not allowed',
+    locUnavailable: 'Not found',
+    allowShort: 'Allow',
+    startCamera: 'Start camera',
+    cameraHint: 'Face the camera in good light',
+    preparing: 'Starting camera...',
+    cameraReady: 'Camera ready',
+    capture: 'Capture',
+    cancel: 'Cancel',
+    retake: 'Retake',
+    submit: 'Mark attendance',
+    submitting: 'Submitting...',
+    needLocation: 'Allow location to mark attendance',
+    pastAttendance: 'Past attendance',
+    applyLeave: 'Apply for leave',
+    doneTitle: 'Attendance marked for today',
+    doneBody: 'You have already marked your attendance for today.',
+    promptTitleDenied: 'Allow location access',
+    promptTitleOff: 'Turn on location',
+    promptBody: "Your location is required to mark attendance. We'll ask again every 2 minutes until it's allowed.",
+    promptAllow: 'Allow location',
+    promptAsking: 'Asking...',
+    promptLater: 'Remind me in 2 min',
+    promptHelpDenied: 'If no popup appears: open browser/app Settings → Site settings → Location → Allow, then tap "Allow location" again.',
+    promptHelpOff: "Turn on your phone's GPS / Location from the quick settings, then tap \"Allow location\" again.",
+    // toasts
+    tMarked: 'Attendance marked',
+    tMarkFailed: 'Failed to mark attendance',
+    tSubmitError: 'Error submitting attendance',
+    tNeedBoth: 'Capture a selfie and allow location first',
+    tCamWait: 'Wait for the camera to be ready before capturing.',
+    tVideoNotReady: 'Camera not ready yet. Try again in a moment.',
+    tNoDims: 'Camera picture not available. Restart the camera.',
+    tCaptureFail: "Couldn't capture the photo. Try again.",
+    tCamFail: 'Camera access failed. ',
+    tCamDenied: 'Allow camera permission and try again.',
+    tCamNotFound: 'No camera found on this device.',
+    tCamBusy: 'Camera is being used by another app.',
+    tCamUnsupported: 'Camera not supported in this browser.',
+    tLocOk: 'Location allowed',
+  },
+  hi: {
+    pageTitle: 'हाज़िरी लगाएँ',
+    loading: 'लोड हो रहा है...',
+    required: 'ऐप इस्तेमाल करने के लिए पहले हाज़िरी लगाएँ',
+    stepLocation: 'लोकेशन',
+    stepSelfie: 'सेल्फ़ी',
+    stepSubmit: 'जमा करें',
+    location: 'लोकेशन',
+    locOk: 'मिल गई',
+    locChecking: 'जाँच रहे हैं...',
+    locDenied: 'अनुमति नहीं',
+    locUnavailable: 'नहीं मिली',
+    allowShort: 'अनुमति दें',
+    startCamera: 'कैमरा चालू करें',
+    cameraHint: 'अच्छी रोशनी में कैमरे की ओर देखें',
+    preparing: 'कैमरा चालू हो रहा है...',
+    cameraReady: 'कैमरा तैयार',
+    capture: 'फ़ोटो लें',
+    cancel: 'रद्द करें',
+    retake: 'दोबारा लें',
+    submit: 'हाज़िरी लगाएँ',
+    submitting: 'जमा हो रहा है...',
+    needLocation: 'हाज़िरी के लिए लोकेशन की अनुमति दें',
+    pastAttendance: 'पिछली हाज़िरी',
+    applyLeave: 'छुट्टी के लिए आवेदन',
+    doneTitle: 'आज की हाज़िरी लग गई',
+    doneBody: 'आपने आज की हाज़िरी पहले ही लगा दी है।',
+    promptTitleDenied: 'लोकेशन की अनुमति दें',
+    promptTitleOff: 'लोकेशन चालू करें',
+    promptBody: 'हाज़िरी लगाने के लिए आपकी लोकेशन ज़रूरी है। अनुमति मिलने तक हम हर 2 मिनट में फिर पूछेंगे।',
+    promptAllow: 'लोकेशन की अनुमति दें',
+    promptAsking: 'पूछ रहे हैं...',
+    promptLater: '2 मिनट बाद याद दिलाएँ',
+    promptHelpDenied: 'अगर कोई पॉपअप न दिखे: ब्राउज़र/ऐप Settings → Site settings → Location → Allow करें, फिर "लोकेशन की अनुमति दें" दबाएँ।',
+    promptHelpOff: 'फ़ोन की GPS / Location चालू करें, फिर "लोकेशन की अनुमति दें" दबाएँ।',
+    tMarked: 'हाज़िरी लग गई',
+    tMarkFailed: 'हाज़िरी नहीं लग पाई',
+    tSubmitError: 'हाज़िरी जमा करने में गड़बड़ी',
+    tNeedBoth: 'पहले सेल्फ़ी लें और लोकेशन की अनुमति दें',
+    tCamWait: 'फ़ोटो लेने से पहले कैमरा तैयार होने दें।',
+    tVideoNotReady: 'कैमरा अभी तैयार नहीं है। थोड़ी देर में फिर कोशिश करें।',
+    tNoDims: 'कैमरे की तस्वीर नहीं मिली। कैमरा फिर से चालू करें।',
+    tCaptureFail: 'फ़ोटो नहीं ली जा सकी। फिर कोशिश करें।',
+    tCamFail: 'कैमरा नहीं खुला। ',
+    tCamDenied: 'कैमरे की अनुमति दें और फिर कोशिश करें।',
+    tCamNotFound: 'इस डिवाइस में कैमरा नहीं मिला।',
+    tCamBusy: 'कैमरा किसी दूसरे ऐप में चल रहा है।',
+    tCamUnsupported: 'इस ब्राउज़र में कैमरा सपोर्ट नहीं है।',
+    tLocOk: 'लोकेशन मिल गई',
+  },
+} as const;
+
 const Attendance: React.FC = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated, loading, hasAccess } = useAuth();
@@ -41,51 +151,105 @@ const Attendance: React.FC = () => {
       navigate('/login');
     }
   }, [loading, isAuthenticated, navigate]);
+
+  const [lang, setLang] = useState<Lang>(() =>
+    localStorage.getItem(LANG_KEY) === 'hi' ? 'hi' : 'en'
+  );
+  const t = TEXT[lang];
+  const changeLang = (l: Lang) => {
+    setLang(l);
+    localStorage.setItem(LANG_KEY, l);
+  };
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [location, setLocation] = useState<LocationData | null>(null);
+  const [locState, setLocState] = useState<LocState>('checking');
+  const [showLocPrompt, setShowLocPrompt] = useState(false);
+  const [isRequestingLoc, setIsRequestingLoc] = useState(false);
   const [isVideoReady, setIsVideoReady] = useState(false);
-  const [cameraStatus, setCameraStatus] = useState<string>('Not started');
-  const [debugInfo, setDebugInfo] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [showLeave, setShowLeave] = useState(false);
+  const [now, setNow] = useState(new Date());
   const { hasMarkedToday } = useAttendanceCheck();
 
-  const { lastPosition, isTracking, startTracking, stopTracking, getCurrentLocation } = useLocationTracking();
-  const {
-    backgroundState,
-    enableBackgroundTracking,
-    disableBackgroundTracking,
-    setBackgroundUpdateInterval,
-    requestBackgroundPermissions
-  } = useBackgroundLocationTracking();
+  const { lastPosition, startTracking, stopTracking } = useLocationTracking();
+  // Background tracking auto-enables itself; no UI for it on this page
+  useBackgroundLocationTracking();
 
+  // Keep the header clock current
   useEffect(() => {
-    // Start continuous location tracking
-    const initializeLocationTracking = async () => {
-      try {
-        await startTracking();
-        console.log('Location tracking started successfully');
-      } catch (error) {
-        console.error('Failed to start location tracking:', error);
-        setToast({ message: 'Failed to start location tracking. Some features may not work properly.', type: 'error' });
-      }
-    };
+    const id = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
-    initializeLocationTracking();
+  // Ask the browser for the location once. A permission prompt shows if the
+  // browser still allows one; once "Block" was chosen it fails straight away.
+  const requestLocation = useCallback((): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        setLocState('unavailable');
+        resolve(false);
+        return;
+      }
+      setIsRequestingLoc(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLocation({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            timestamp: pos.timestamp,
+          });
+          setLocState('ok');
+          setShowLocPrompt(false);
+          setIsRequestingLoc(false);
+          // Permission is now granted: start continuous tracking too
+          startTracking().catch(() => { /* handled by the hook */ });
+          resolve(true);
+        },
+        (err) => {
+          setLocState(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
+          setIsRequestingLoc(false);
+          resolve(false);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
+    });
+  }, [startTracking]);
+
+  // Initial location check on page open
+  useEffect(() => {
+    requestLocation().then((ok) => {
+      if (!ok) setShowLocPrompt(true);
+    });
 
     return () => {
-      if (stream) {
-        stream.getTracks().forEach(track => track.stop());
-      }
-      // Cleanup function to stop tracking when component unmounts
       stopTracking();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Stop the camera when leaving the page
+  useEffect(() => {
+    return () => {
+      stream?.getTracks().forEach(track => track.stop());
+    };
+  }, [stream]);
+
+  // Every 2 minutes, if location is still missing, ask again and show the prompt
+  useEffect(() => {
+    if (location || hasMarkedToday) return;
+    const id = setInterval(() => {
+      setShowLocPrompt(true);
+      requestLocation();
+    }, LOCATION_REPROMPT_MS);
+    return () => clearInterval(id);
+  }, [location, hasMarkedToday, requestLocation]);
 
   useEffect(() => {
     if (!loading && isAuthenticated && user?.requireMandatoryDocs && hasMarkedToday) {
@@ -95,15 +259,13 @@ const Attendance: React.FC = () => {
 
   // Helper function to get current date in Indian Standard Time
   const getIndianDate = () => {
-    const now = new Date();
+    const d = new Date();
     const istOffset = 5.5 * 60 * 60 * 1000; // IST is UTC+5:30
-    const istTime = new Date(now.getTime() + istOffset);
+    const istTime = new Date(d.getTime() + istOffset);
     return istTime.toISOString().split('T')[0];
   };
 
-
-
-  // Use location from the hook
+  // Keep location fresh from the continuous tracker
   useEffect(() => {
     if (lastPosition) {
       setLocation({
@@ -112,25 +274,24 @@ const Attendance: React.FC = () => {
         accuracy: lastPosition.coords.accuracy,
         timestamp: lastPosition.timestamp
       });
+      setLocState('ok');
+      setShowLocPrompt(false);
     }
   }, [lastPosition]);
 
+  const allowLocationClicked = async () => {
+    const ok = await requestLocation();
+    if (ok) setToast({ message: t.tLocOk, type: 'success' });
+  };
+
   const startCamera = async () => {
     try {
-      console.log('🎥 Starting camera initialization...');
-      setCameraStatus('Initializing...');
-      setDebugInfo('Starting camera initialization');
       setIsCapturing(true);
       setIsVideoReady(false);
 
-      // Check if getUserMedia is supported
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Camera not supported in this browser');
+        throw new Error('unsupported');
       }
-
-      setCameraStatus('Requesting permissions...');
-      setDebugInfo('Requesting camera access');
-      console.log('📱 Requesting camera access...');
 
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -140,19 +301,11 @@ const Attendance: React.FC = () => {
         },
         audio: false
       });
-
-      setCameraStatus('Stream obtained, setting up video...');
-      setDebugInfo(`Camera stream obtained: ${mediaStream.getVideoTracks().length} video tracks`);
-      console.log('✅ Camera stream obtained:', mediaStream.getVideoTracks().length, 'video tracks');
       setStream(mediaStream);
 
       if (videoRef.current) {
-        setCameraStatus('Attaching to video element...');
-        setDebugInfo('Attaching stream to video element');
-        console.log('🔗 Attaching stream to video element...');
         videoRef.current.srcObject = mediaStream;
 
-        // Create a promise for video readiness
         const videoReadyPromise = new Promise((resolve, reject) => {
           const video = videoRef.current;
           if (!video) {
@@ -161,18 +314,12 @@ const Attendance: React.FC = () => {
           }
 
           const handleLoadedMetadata = () => {
-            setCameraStatus('Video metadata loaded');
-            setDebugInfo(`Video dimensions: ${video.videoWidth}x${video.videoHeight}`);
-            console.log('📊 Video metadata loaded - dimensions:', video.videoWidth, 'x', video.videoHeight);
             video.removeEventListener('loadedmetadata', handleLoadedMetadata);
             video.removeEventListener('error', handleError);
             resolve(true);
           };
 
-          const handleError = (error: Event) => {
-            setCameraStatus('Video element error');
-            setDebugInfo(`Video error: ${error}`);
-            console.error('❌ Video element error:', error);
+          const handleError = () => {
             video.removeEventListener('loadedmetadata', handleLoadedMetadata);
             video.removeEventListener('error', handleError);
             reject(new Error('Video element failed to load'));
@@ -181,69 +328,36 @@ const Attendance: React.FC = () => {
           video.addEventListener('loadedmetadata', handleLoadedMetadata);
           video.addEventListener('error', handleError);
 
-          // Fallback timeout with detailed checking
+          // Fallback so the spinner never hangs forever
           setTimeout(() => {
             video.removeEventListener('loadedmetadata', handleLoadedMetadata);
             video.removeEventListener('error', handleError);
-            setCameraStatus('Timeout reached, checking state...');
-            console.log('⏰ Video ready timeout - checking current state...');
-
-            const currentState = {
-              readyState: video.readyState,
-              videoWidth: video.videoWidth,
-              videoHeight: video.videoHeight,
-              paused: video.paused,
-              ended: video.ended
-            };
-            setDebugInfo(`Timeout state: ${JSON.stringify(currentState)}`);
-            console.log('📊 Current video state:', currentState);
-
-            if (video.readyState >= 1) {
-              setCameraStatus('Ready (via timeout)');
-              console.log('✅ Video is actually ready (readyState:', video.readyState, ')');
-              resolve(true);
-            } else {
-              setCameraStatus('Forced ready (timeout)');
-              console.log('⚠️ Video not ready, forcing ready state');
-              resolve(true); // Force resolve to prevent infinite loading
-            }
+            resolve(true);
           }, 3000);
         });
 
         try {
-          setCameraStatus('Starting playback...');
-          console.log('▶️ Starting video playback...');
           await videoRef.current.play();
-          setCameraStatus('Playback started');
-          setDebugInfo('Video playback started successfully');
-          console.log('✅ Video playback started successfully');
         } catch (playError) {
-          setCameraStatus('Playback failed (normal)');
-          setDebugInfo(`Autoplay failed: ${playError}`);
-          console.warn('⚠️ Video autoplay failed (this is normal):', playError);
+          console.warn('Video autoplay failed (this is normal):', playError);
         }
 
-        // Wait for video to be ready
-        setCameraStatus('Waiting for video ready...');
         await videoReadyPromise;
-        setCameraStatus('Camera ready!');
-        setDebugInfo('Camera initialization complete');
-        console.log('🎉 Camera initialization complete!');
         setIsVideoReady(true);
       }
     } catch (error) {
-      setCameraStatus('Failed');
-      setDebugInfo(`Error: ${error instanceof Error ? error.message : String(error)}`);
-      console.error('❌ Camera initialization failed:', error);
-      let errorMessage = 'Camera access failed. ';
+      console.error('Camera initialization failed:', error);
+      let errorMessage: string = t.tCamFail;
 
       if (error instanceof Error) {
         if (error.name === 'NotAllowedError') {
-          errorMessage += 'Please allow camera permissions and try again.';
+          errorMessage += t.tCamDenied;
         } else if (error.name === 'NotFoundError') {
-          errorMessage += 'No camera found on this device.';
+          errorMessage += t.tCamNotFound;
         } else if (error.name === 'NotReadableError') {
-          errorMessage += 'Camera is being used by another application.';
+          errorMessage += t.tCamBusy;
+        } else if (error.message === 'unsupported') {
+          errorMessage = t.tCamUnsupported;
         } else {
           errorMessage += error.message;
         }
@@ -259,14 +373,14 @@ const Attendance: React.FC = () => {
     if (stream) {
       stream.getTracks().forEach(track => track.stop());
       setStream(null);
-      setIsCapturing(false);
-      setIsVideoReady(false);
     }
+    setIsCapturing(false);
+    setIsVideoReady(false);
   };
 
   const capturePhoto = () => {
     if (!isVideoReady) {
-      setToast({ message: 'Please wait for camera to be ready before capturing.', type: 'error' });
+      setToast({ message: t.tCamWait, type: 'error' });
       return;
     }
 
@@ -275,35 +389,29 @@ const Attendance: React.FC = () => {
       const video = videoRef.current;
       const context = canvas.getContext('2d');
 
-      // Check if video is ready
       if (video.readyState !== video.HAVE_ENOUGH_DATA) {
-        setToast({ message: 'Video not ready yet. Please wait a moment and try again.', type: 'error' });
+        setToast({ message: t.tVideoNotReady, type: 'error' });
         return;
       }
 
-      // Check if video has valid dimensions
       if (!video.videoWidth || !video.videoHeight) {
-        setToast({ message: 'Video dimensions not available. Please restart camera.', type: 'error' });
+        setToast({ message: t.tNoDims, type: 'error' });
         return;
       }
 
       if (context) {
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
-
-        // Clear canvas before drawing
         context.clearRect(0, 0, canvas.width, canvas.height);
         context.drawImage(video, 0, 0);
 
         const imageData = canvas.toDataURL('image/jpeg', 0.8);
 
-        // Validate image data
         if (imageData === 'data:,' || imageData.length < 100) {
-          setToast({ message: 'Failed to capture image. Please try again.', type: 'error' });
+          setToast({ message: t.tCaptureFail, type: 'error' });
           return;
         }
 
-        console.log('Image captured successfully, data length:', imageData.length);
         setCapturedImage(imageData);
         stopCamera();
       }
@@ -317,7 +425,8 @@ const Attendance: React.FC = () => {
 
   const submitAttendance = async () => {
     if (!capturedImage || !location || !user) {
-      setToast({ message: 'Please capture selfie and ensure location is available', type: 'error' });
+      setToast({ message: t.tNeedBoth, type: 'error' });
+      if (!location) setShowLocPrompt(true);
       return;
     }
 
@@ -348,40 +457,36 @@ const Attendance: React.FC = () => {
       });
 
       if (response.ok) {
-        setToast({ message: 'Attendance marked successfully!', type: 'success' });
+        setToast({ message: t.tMarked, type: 'success' });
         setCapturedImage(null);
-        
+
         // Dispatch event to instantly update AppLayout state across the app
         window.dispatchEvent(new Event('attendanceMarked'));
-        
+
         setTimeout(() => {
           // Only auto-navigate if they haven't already clicked elsewhere in the sidebar
           if (window.location.pathname === '/attendance') {
             if (user?.requireMandatoryDocs) {
               window.location.href = '/mandatory-docs';
+            } else if (hasAccess('Account Master')) {
+              window.location.href = '/account-master';
+            } else if (hasAccess('Dashboard')) {
+              window.location.href = '/dashboard';
+            } else if (hasAccess('Invoicing')) {
+              window.location.href = '/invoicing';
             } else {
-              // Check redundant permissions before redirecting
-              if (hasAccess('Account Master')) {
-                window.location.href = '/account-master';
-              } else if (hasAccess('Dashboard')) {
-                window.location.href = '/dashboard';
-              } else if (hasAccess('Invoicing')) {
-                window.location.href = '/invoicing';
-              } else {
-                // Stay on attendance page if no other access
-                window.location.reload();
-              }
+              window.location.reload();
             }
           }
         }, 3000);
       } else {
         const errorData = await response.json();
         console.error('Attendance marking failed:', errorData);
-        setToast({ message: errorData.message || 'Failed to mark attendance', type: 'error' });
+        setToast({ message: errorData.message || t.tMarkFailed, type: 'error' });
       }
     } catch (error) {
       console.error('Error submitting attendance:', error);
-      setToast({ message: 'Error submitting attendance', type: 'error' });
+      setToast({ message: t.tSubmitError, type: 'error' });
     } finally {
       setIsSubmitting(false);
     }
@@ -391,58 +496,35 @@ const Attendance: React.FC = () => {
     navigate('/attendance/history');
   };
 
-  // Debug function to clear service worker cache
-  const clearServiceWorkerCache = async () => {
-    try {
-      console.log('Clearing service worker cache...');
-
-      // Unregister all service workers
-      if ('serviceWorker' in navigator) {
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        for (let registration of registrations) {
-          await registration.unregister();
-          console.log('Service worker unregistered:', registration);
-        }
-      }
-
-      // Clear all caches
-      if ('caches' in window) {
-        const cacheNames = await caches.keys();
-        await Promise.all(
-          cacheNames.map(cacheName => caches.delete(cacheName))
-        );
-        console.log('All caches cleared');
-      }
-
-      setToast({ message: 'Service worker cache cleared! Please refresh the page.', type: 'success' });
-
-      // Reload the page after a short delay
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
-
-    } catch (error) {
-      console.error('Error clearing service worker cache:', error);
-      setToast({ message: 'Failed to clear cache: ' + (error instanceof Error ? error.message : 'Unknown error'), type: 'error' });
-    }
-  };
-
-  // Show loading state while authentication is being checked
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
           <PulseLoadAnimation size="md" />
-          <p className="text-gray-600 dark:text-gray-400 mt-4">Loading...</p>
+          <p className="text-gray-600 dark:text-gray-400 mt-4">{t.loading}</p>
         </div>
       </div>
     );
   }
 
-  // Don't render if not authenticated (will redirect)
   if (!isAuthenticated || !user) {
     return null;
   }
+
+  const locale = lang === 'hi' ? 'hi-IN' : 'en-IN';
+  const dateLabel = now.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const timeLabel = now.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+
+  // 0 = location, 1 = selfie, 2 = submit
+  const activeStep = !location ? 0 : !capturedImage ? 1 : 2;
+  const steps = [t.stepLocation, t.stepSelfie, t.stepSubmit];
+
+  const locBadge = {
+    ok: { label: `${t.locOk}${location ? ` · ±${Math.round(location.accuracy)} m` : ''}`, cls: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' },
+    checking: { label: t.locChecking, cls: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300' },
+    denied: { label: t.locDenied, cls: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
+    unavailable: { label: t.locUnavailable, cls: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
+  }[location ? 'ok' : locState];
 
   return (
     <>
@@ -450,278 +532,246 @@ const Attendance: React.FC = () => {
         title="Mark Attendance | Ekta Enterprises"
         description="Mark your daily attendance with selfie and location"
       />
-      <PageBreadcrumb
-        pageTitle="Mark Attendance"
-      />
 
-      <div className="max-w-2xl mx-auto px-0 py-2 md:p-6">
-        {/* Important Notice Banner */}
-        {!hasMarkedToday && (
-          <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4 mb-6">
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <svg className="h-5 w-5 text-amber-600 dark:text-amber-400" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <h3 className="text-sm font-medium text-amber-800 dark:text-amber-200">
-                  Attendance Required
-                </h3>
-                <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
-                  You must mark your attendance before accessing other features of the application. Please complete your attendance marking below.
-                </p>
-              </div>
+      <div className="max-w-md mx-auto px-1 py-2 md:py-6">
+        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-4">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-semibold text-gray-900 dark:text-white">{t.pageTitle}</h1>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{dateLabel} · {timeLabel}</p>
             </div>
-          </div>
-        )}
-
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-3 md:p-6">
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
-              Mark Your Attendance
-            </h1>
-            <p className="text-gray-600 dark:text-gray-400">
-              {new Date().toLocaleDateString('en-US', {
-                weekday: 'long',
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric'
-              })}
-            </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              Current Time: {new Date().toLocaleTimeString()}
-            </p>
+            <div className="flex shrink-0 rounded-full border border-gray-300 dark:border-gray-600 overflow-hidden text-xs font-medium">
+              {(['en', 'hi'] as Lang[]).map(l => (
+                <button
+                  key={l}
+                  onClick={() => changeLang(l)}
+                  className={`px-3 py-1.5 transition-colors ${lang === l
+                    ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
+                    : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+                >
+                  {l === 'en' ? 'EN' : 'हिं'}
+                </button>
+              ))}
+            </div>
           </div>
 
           {hasMarkedToday ? (
-            <div className="text-center">
-              <div className="bg-green-100 dark:bg-green-900/20 border border-green-300 dark:border-green-700 rounded-lg p-4 mb-4">
-                <h3 className="text-green-800 dark:text-green-400 font-semibold mb-2">
-                  ✅ Attendance Already Marked
-                </h3>
-                <p className="text-green-700 dark:text-green-300">
-                  You have already marked your attendance for today.
-                </p>
+            <>
+              <div className="mt-5 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 p-6 text-center">
+                <svg className="w-10 h-10 mx-auto text-green-600 dark:text-green-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 12l3 3 5-6" />
+                </svg>
+                <h3 className="mt-2 font-semibold text-green-800 dark:text-green-300">{t.doneTitle}</h3>
+                <p className="text-sm text-green-700 dark:text-green-400 mt-1">{t.doneBody}</p>
               </div>
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="grid grid-cols-2 gap-2 mt-4">
                 <button
                   onClick={viewPastAttendance}
-                  className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                  className="py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
                 >
-                  View Past Attendance
+                  {t.pastAttendance}
                 </button>
                 <button
                   onClick={() => setShowLeave(true)}
-                  className="bg-purple-600 hover:bg-purple-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                  className="py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
                 >
-                  🌴 Apply for Leave
+                  {t.applyLeave}
                 </button>
               </div>
-            </div>
+            </>
           ) : (
             <>
-              {/* Location Status */}
-              <div className="mb-6">
-                <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Location Status:
-                  </span>
-                  <span className={`text-sm font-semibold ${location ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
-                    }`}>
-                    {location ? '📍 Location Detected' : '❌ Location Required'}
-                  </span>
-                </div>
+              {/* Required notice */}
+              <div className="mt-4 flex items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                <svg className="h-4 w-4 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                </svg>
+                {t.required}
               </div>
 
-              {/* Background Location Tracking Status */}
-              <div className="mb-6">
-                <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h4 className="text-sm font-semibold text-blue-800 dark:text-blue-300">
-                      🌍 Continuous Location Tracking
-                    </h4>
-                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${backgroundState.isBackgroundTrackingEnabled
-                      ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400'
-                      : 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
-                      }`}>
-                      {backgroundState.isBackgroundTrackingEnabled ? 'Active' : 'Inactive'}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-blue-700 dark:text-blue-300 mb-3">
-                    {backgroundState.isBackgroundTrackingEnabled
-                      ? 'Your location is being tracked continuously, even when the app is not in use. This ensures accurate attendance monitoring.'
-                      : 'Enable continuous tracking to monitor your location even when the app is closed or in the background.'}
-                  </p>
-
-                  {backgroundState.isBackgroundTrackingSupported ? (
-                    <div className="flex items-center justify-between">
-                      <div className="text-xs text-blue-600 dark:text-blue-400">
-                        {backgroundState.lastBackgroundUpdate && (
-                          <span>Last update: {backgroundState.lastBackgroundUpdate.toLocaleTimeString()}</span>
-                        )}
-                      </div>
-                      <button
-                        onClick={backgroundState.isBackgroundTrackingEnabled ? disableBackgroundTracking : enableBackgroundTracking}
-                        className={`text-xs px-3 py-1 rounded-lg font-medium transition-colors ${backgroundState.isBackgroundTrackingEnabled
-                          ? 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400 dark:hover:bg-red-900/50'
-                          : 'bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50'
-                          }`}
-                      >
-                        {backgroundState.isBackgroundTrackingEnabled ? 'Disable' : 'Enable'}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 p-2 rounded">
-                      ⚠️ Background tracking not fully supported in this browser. Location will only be tracked when the app is active.
-                    </div>
-                  )}
-
-                  {backgroundState.error && (
-                    <div className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 p-2 rounded mt-2">
-                      ❌ {backgroundState.error}
-                    </div>
-                  )}
-
-                  {/* Debug button for clearing service worker cache */}
-                  <div className="mt-3 pt-3 border-t border-blue-200 dark:border-blue-700">
-                    <button
-                      onClick={clearServiceWorkerCache}
-                      className="text-xs px-3 py-1 rounded-lg font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 transition-colors"
-                      title="Clear service worker cache and reload page"
+              {/* Steps */}
+              <div className="mt-3 grid grid-cols-3 gap-1.5">
+                {steps.map((label, i) => {
+                  const done = i < activeStep;
+                  const current = i === activeStep;
+                  return (
+                    <div
+                      key={label}
+                      className={`text-center text-xs font-medium py-1.5 rounded-lg ${done
+                        ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                        : current
+                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                          : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'}`}
                     >
-                      🔧 Clear Cache & Reload
+                      {done ? '✓ ' : `${i + 1}. `}{label}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Location row */}
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-gray-200 dark:border-gray-700 px-3 py-2.5">
+                <span className="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-200">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z" />
+                    <circle cx="12" cy="10" r="2.5" />
+                  </svg>
+                  {t.location}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${locBadge.cls}`}>{locBadge.label}</span>
+                  {!location && locState !== 'checking' && (
+                    <button
+                      onClick={() => setShowLocPrompt(true)}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 underline"
+                    >
+                      {t.allowShort}
                     </button>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Use this if the Enable button is not working
-                    </p>
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {/* Camera Section */}
-              <div className="mb-6">
-                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-                  Take Selfie for Attendance
-                </h3>
-
-                <div className="relative bg-gray-100 dark:bg-gray-700 rounded-lg overflow-hidden">
-                  {!isCapturing && !capturedImage && (
-                    <div className="aspect-video flex items-center justify-center flex-col space-y-4">
-                      <button
-                        onClick={startCamera}
-                        className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-lg transition-colors"
-                      >
-                        📷 Start Camera
-                      </button>
-                      <p className="text-sm text-gray-500 dark:text-gray-400 text-center">
-                        Click to access your camera for attendance selfie
-                      </p>
+              {/* Camera */}
+              <div className="mt-3">
+                {!isCapturing && !capturedImage && (
+                  <>
+                    <div className="aspect-[4/3] rounded-xl bg-gray-100 dark:bg-gray-700 flex flex-col items-center justify-center gap-2 text-gray-500 dark:text-gray-400">
+                      <svg className="w-10 h-10" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                        <circle cx="12" cy="13" r="3.5" />
+                      </svg>
+                      <span className="text-xs">{t.cameraHint}</span>
                     </div>
-                  )}
+                    <button
+                      onClick={startCamera}
+                      className="mt-3 w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors"
+                    >
+                      {t.startCamera}
+                    </button>
+                  </>
+                )}
 
-                  {isCapturing && (
-                    <div className="relative">
+                {isCapturing && (
+                  <>
+                    <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-black">
                       <video
                         ref={videoRef}
                         autoPlay
                         playsInline
-                        className="w-full aspect-video object-cover"
+                        muted
+                        className="w-full h-full object-cover"
                       />
-                      {!isVideoReady && (
-                        <div className="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center">
-                          <div className="text-center p-4">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2"></div>
-                            <p className="text-white text-sm mb-2">📹 Preparing camera...</p>
-                            <div className="bg-white dark:bg-gray-700 rounded p-2 text-xs max-w-xs">
-                              <p className="font-semibold text-blue-600 dark:text-blue-400">Status: {cameraStatus}</p>
-                              <p className="text-gray-500 dark:text-gray-400 mt-1 break-words">{debugInfo}</p>
-                            </div>
-                          </div>
+                      {!isVideoReady ? (
+                        <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center gap-2">
+                          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />
+                          <p className="text-white text-sm">{t.preparing}</p>
                         </div>
+                      ) : (
+                        <span className="absolute top-2 left-2 bg-green-600/90 text-white text-xs px-2.5 py-1 rounded-full">
+                          ● {t.cameraReady}
+                        </span>
                       )}
-                      {isVideoReady && (
-                        <div className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-green-600 bg-opacity-90 text-white px-3 py-1 rounded-full text-sm">
-                          ✅ Camera ready
-                        </div>
-                      )}
-                      <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 space-x-4">
-                        <button
-                          onClick={capturePhoto}
-                          disabled={!isVideoReady}
-                          className={`font-medium py-2 px-4 rounded-full transition-colors ${isVideoReady
-                            ? 'bg-red-600 hover:bg-red-700 text-white cursor-pointer'
-                            : 'bg-gray-400 text-gray-200 cursor-not-allowed'
-                            }`}
-                        >
-                          📸 {isVideoReady ? 'Capture' : 'Loading...'}
-                        </button>
-                        <button
-                          onClick={stopCamera}
-                          className="bg-gray-600 hover:bg-gray-700 text-white font-medium py-2 px-4 rounded-full transition-colors"
-                        >
-                          Cancel
-                        </button>
-                      </div>
                     </div>
-                  )}
+                    {/* Buttons sit below the preview so they never cover the face */}
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <button
+                        onClick={stopCamera}
+                        className="py-3 rounded-xl border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 font-medium hover:bg-gray-50 dark:hover:bg-gray-700"
+                      >
+                        {t.cancel}
+                      </button>
+                      <button
+                        onClick={capturePhoto}
+                        disabled={!isVideoReady}
+                        className="col-span-2 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-medium transition-colors"
+                      >
+                        📸 {isVideoReady ? t.capture : t.preparing}
+                      </button>
+                    </div>
+                  </>
+                )}
 
-                  {capturedImage && (
-                    <div className="relative">
-                      <img
-                        src={capturedImage}
-                        alt="Captured selfie"
-                        className="w-full aspect-video object-cover"
-                      />
-                      <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 space-x-4">
-                        <button
-                          onClick={retakePhoto}
-                          className="bg-yellow-600 hover:bg-yellow-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
-                        >
-                          🔄 Retake
-                        </button>
-                      </div>
+                {capturedImage && (
+                  <>
+                    <img
+                      src={capturedImage}
+                      alt="Captured selfie"
+                      className="w-full aspect-[4/3] object-cover rounded-xl"
+                    />
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <button
+                        onClick={retakePhoto}
+                        disabled={isSubmitting}
+                        className="py-3 rounded-xl border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 font-medium hover:bg-gray-50 dark:hover:bg-gray-700"
+                      >
+                        🔄 {t.retake}
+                      </button>
+                      <button
+                        onClick={location ? submitAttendance : () => setShowLocPrompt(true)}
+                        disabled={isSubmitting}
+                        className="col-span-2 py-3 rounded-xl bg-green-600 hover:bg-green-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-medium transition-colors"
+                      >
+                        {isSubmitting ? `⏳ ${t.submitting}` : location ? `✅ ${t.submit}` : t.needLocation}
+                      </button>
                     </div>
-                  )}
-                </div>
+                  </>
+                )}
 
                 <canvas ref={canvasRef} className="hidden" />
               </div>
 
-              {/* Submit Button */}
-              {capturedImage && location && (
-                <div className="text-center">
-                  <button
-                    onClick={submitAttendance}
-                    disabled={isSubmitting}
-                    className="bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white font-medium py-3 px-8 rounded-lg transition-colors disabled:cursor-not-allowed"
-                  >
-                    {isSubmitting ? '⏳ Submitting...' : '✅ Mark Attendance'}
-                  </button>
-                </div>
-              )}
-
-              {/* Past Attendance Button */}
-              <div className="text-center mt-4">
-                <button
-                  onClick={viewPastAttendance}
-                  className="text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-medium underline"
-                >
-                  View Past Attendance
+              {/* Links */}
+              <div className="mt-4 flex items-center justify-center gap-3 text-sm">
+                <button onClick={viewPastAttendance} className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
+                  {t.pastAttendance}
                 </button>
-                <span className="mx-3 text-gray-300 dark:text-gray-600">|</span>
-                <button
-                  onClick={() => setShowLeave(true)}
-                  className="text-purple-600 hover:text-purple-700 dark:text-purple-400 dark:hover:text-purple-300 font-medium underline"
-                >
-                  🌴 Apply for Leave
+                <span className="text-gray-300 dark:text-gray-600">·</span>
+                <button onClick={() => setShowLeave(true)} className="text-purple-600 dark:text-purple-400 font-medium hover:underline">
+                  🌴 {t.applyLeave}
                 </button>
               </div>
             </>
           )}
         </div>
       </div>
+
+      {/* Location permission prompt — reappears every 2 minutes until allowed */}
+      {showLocPrompt && !location && !hasMarkedToday && (
+        <div className="fixed inset-0 z-[99999] bg-black/50 flex items-center justify-center p-5">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-800 p-5 text-center shadow-xl">
+            <div className="w-14 h-14 mx-auto rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
+              <svg className="w-7 h-7 text-red-600 dark:text-red-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z" />
+                <circle cx="12" cy="10" r="2.5" />
+              </svg>
+            </div>
+            <h3 className="mt-3 text-lg font-semibold text-gray-900 dark:text-white">
+              {locState === 'unavailable' ? t.promptTitleOff : t.promptTitleDenied}
+            </h3>
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300 leading-relaxed">{t.promptBody}</p>
+            <button
+              onClick={allowLocationClicked}
+              disabled={isRequestingLoc}
+              className="mt-4 w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium"
+            >
+              {isRequestingLoc ? t.promptAsking : t.promptAllow}
+            </button>
+            <button
+              onClick={() => setShowLocPrompt(false)}
+              className="mt-2 w-full py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              {t.promptLater}
+            </button>
+            {locState !== 'checking' && (
+              <p className="mt-3 text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                {locState === 'unavailable' ? t.promptHelpOff : t.promptHelpDenied}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {showLeave && (
         <ApplyLeaveModal
