@@ -285,10 +285,93 @@ const ChartTypeToggle: React.FC<{ value: 'bar' | 'line'; onChange: (v: 'bar' | '
   </div>
 );
 
+/**
+ * One card per FY with a month-by-month progress bar (Apr → Mar, segments split by "|").
+ * All bars share one scale, so the bar lengths compare the years directly.
+ * Hovering (or tapping) a month in any card highlights Apr → that month in every card and
+ * shows the sales summed up to it, e.g. Apr–Nov FY 25-26 next to Apr–Nov FY 26-27.
+ */
+const FyProgressCards: React.FC<{
+  years: { fy: string; values: number[]; total: number }[];
+  months: string[];
+  curFy: string;
+  cmi: number;
+  dayLabel: string;
+  hoverMonth: number | null;
+  onHoverMonth: (m: number | null) => void;
+}> = ({ years, months, curFy, cmi, dayLabel, hoverMonth, onHoverMonth }) => {
+  const scale = Math.max(...years.map((y) => y.total), 1);
+  const upTo = (values: number[], m: number) => values.slice(0, m + 1).reduce((s, v) => s + (v || 0), 0);
+  const range = hoverMonth === null ? '' : hoverMonth === 0 ? months[0] : `${months[0]}–${months[hoverMonth]}`;
+
+  return (
+    <div className="mt-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" onMouseLeave={() => onHoverMonth(null)}>
+        {years.map((y, i) => {
+          const color = YEAR_COLORS[i];
+          const shown = hoverMonth === null ? y.total : upTo(y.values, hoverMonth);
+          const prev = i > 0 && hoverMonth !== null ? upTo(years[i - 1].values, hoverMonth) : null;
+          const change = prev !== null ? pctChange(shown, prev) : null;
+          const partial = hoverMonth !== null && y.fy === curFy && cmi >= 0 && hoverMonth >= cmi;
+          const future = hoverMonth !== null && y.fy === curFy && cmi >= 0 && hoverMonth > cmi;
+          return (
+            <div key={y.fy} className="rounded-xl border border-gray-100 px-3 py-2 dark:border-gray-800">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400">
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-sm" style={{ background: color }} /> FY {y.fy}
+                </span>
+                <span className="truncate">{hoverMonth === null ? 'Full year' : `${range}${partial ? ` (${months[cmi]} till ${dayLabel})` : ''}`}</span>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-sm font-bold text-gray-800 dark:text-white/90">
+                  {hoverMonth === null ? <CountUp value={y.total} format={inrCompact} /> : inrCompact(shown)}
+                </span>
+                {change !== null && !future && (
+                  <span className={`text-[11px] font-semibold ${change >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                    {pctText(change)} <span className="font-normal text-gray-400">vs FY {years[i - 1].fy}</span>
+                  </span>
+                )}
+              </div>
+              {/* Month segments, separated by "|" */}
+              <div className="mt-1.5 flex h-3 w-full items-stretch overflow-hidden rounded-sm bg-gray-100 dark:bg-white/[0.06]">
+                {y.values.map((v, m) =>
+                  v > 0 ? (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-label={`FY ${y.fy} ${months[m]}: ${inr(v)}; ${months[0]}–${months[m]}: ${inr(upTo(y.values, m))}`}
+                      title={`${months[m]}: ${inr(v)}\n${months[0]}–${months[m]}: ${inr(upTo(y.values, m))}`}
+                      onMouseEnter={() => onHoverMonth(m)}
+                      onFocus={() => onHoverMonth(m)}
+                      onClick={() => onHoverMonth(m)}
+                      className="h-full border-r-2 border-white transition-opacity last:border-r-0 dark:border-gray-900"
+                      style={{
+                        width: `${(v / scale) * 100}%`,
+                        background: color,
+                        opacity: hoverMonth === null || m <= hoverMonth ? 1 : 0.25,
+                      }}
+                    />
+                  ) : null
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 text-[11px] text-gray-400">
+        {hoverMonth === null
+          ? 'Hover (or tap) a month on the bars to see sales summed from April up to that month'
+          : `Showing sales from ${months[0]} to ${months[hoverMonth]} in each year`}
+      </div>
+    </div>
+  );
+};
+
 const TrendKpi: React.FC<{ title: string; color: string; icon: React.ReactNode }> = ({ title, color, icon }) => {
   const { data, loading, error } = useKpiData<TrendData>('trend');
   const [tab, setTab] = useState<'monthly' | 'yearly'>('monthly');
   const [chartType, setChartType] = useState<'bar' | 'line'>('bar');
+  const [fyHoverMonth, setFyHoverMonth] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -756,18 +839,15 @@ const TrendKpi: React.FC<{ title: string; color: string; icon: React.ReactNode }
         </div>
       ) : yearlyOptions ? (
         <>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {yearlyView.map((y, i) => (
-              <div key={y.fy} className="rounded-xl border border-gray-100 px-3 py-2 dark:border-gray-800">
-                <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
-                  <span className="h-2 w-2 rounded-sm" style={{ background: YEAR_COLORS[i] }} /> FY {y.fy}
-                </div>
-                <div className="text-sm font-bold text-gray-800 dark:text-white/90">
-                  <CountUp value={y.total} format={inrCompact} />
-                </div>
-              </div>
-            ))}
-          </div>
+          <FyProgressCards
+            years={yearlyView}
+            months={data.months}
+            curFy={curFy}
+            cmi={cmi}
+            dayLabel={dayLabel}
+            hoverMonth={fyHoverMonth}
+            onHoverMonth={setFyHoverMonth}
+          />
           <div className="mt-1 -mx-2">
             <Chart key={`y-${chartType}`} options={yearlyOptions} series={yearlySeries} type={chartType} height={300} />
           </div>
