@@ -473,7 +473,7 @@ const AddUser: React.FC = () => {
 
   const handleUserDeleted = (deletedId: number) => {
     // Update user data after a user is deleted
-    setUserData(userData.filter(user => user.id !== deletedId));
+    setUserData(prev => prev.filter(user => user.id !== deletedId));
   };
 
   // Function to clear the form

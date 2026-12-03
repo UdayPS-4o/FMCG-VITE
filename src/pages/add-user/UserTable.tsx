@@ -101,11 +101,16 @@ const UserTable: React.FC<UserTableProps> = ({ data, onUserDeleted, baseURL }) =
     try {
       const response = await fetch(`${baseURL}/slink/deleteUser/?id=${userToDelete}`, {
         method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        },
       });
-      
+
       if (!response.ok) {
-        throw new Error('Failed to delete user');
+        const text = await response.text().catch(() => '');
+        throw new Error(text || `Failed to delete user (HTTP ${response.status})`);
       }
       
       // Notify parent component of deletion
@@ -117,7 +122,7 @@ const UserTable: React.FC<UserTableProps> = ({ data, onUserDeleted, baseURL }) =
       
     } catch (error) {
       console.error('Error deleting user:', error);
-      // Error toast would be displayed in parent component
+      alert(error instanceof Error ? error.message : 'Failed to delete user');
     } finally {
       setIsLoading(false);
     }
