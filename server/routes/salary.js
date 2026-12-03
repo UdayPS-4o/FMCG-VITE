@@ -205,10 +205,16 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
   const complete = d.today > end;
   let present = 0;
   let half = 0;
+  let absent = 0;
+  let unmarked = 0;
+  let offDays = 0;
   for (let day = `${ym}-01`; day <= upTo; day = addDays(day, 1)) {
     const st = statusMap.get(day);
     if (st === 'present') present++;
     else if (st === 'half_day') half++;
+    else if (offs.includes(dow(day))) offDays++;
+    else if (st === 'absent') absent++;
+    else unmarked++;
   }
   // A weekly off is paid only if every working day of that Mon–Sun week (inside
   // this month, up to today) was a full present day. Same rule as Calculate Salary.
@@ -241,6 +247,24 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
     month: ym, complete, upTo, dueDate: dueDate(ym), daysInMonth: dim,
     daily: round2(daily), presentDays: present, halfDays: half, weeklyOffPaidDays: offPaid,
     working: round2(working), offAmount: round2(offAmount), gross: round2(gross), fromCalculation: !!calc,
+    monthlySalary: round2(monthly), absentDays: absent, unmarkedDays: unmarked, weeklyOffDays: offDays,
+    calculation: calc && calc.salary ? {
+      monthlySalary: Number(calc.monthlySalary) || 0,
+      dailySalary: Number(calc.dailySalary) || 0,
+      presentDays: (calc.attendance && calc.attendance.presentDays) || 0,
+      halfDays: (calc.attendance && calc.attendance.halfDays) || 0,
+      absentDays: (calc.attendance && calc.attendance.absentDays) || 0,
+      weeklyOffPaidDays: (calc.weeklyOff && calc.weeklyOff.paidDays) || 0,
+      weeklyOffUnpaidDays: (calc.weeklyOff && calc.weeklyOff.unpaidDays) || 0,
+      presentDaysSalary: Number(calc.salary.presentDaysSalary) || 0,
+      halfDaysSalary: Number(calc.salary.halfDaysSalary) || 0,
+      weeklyOffPaidAmount: Number(calc.salary.weeklyOffPaidAmount) || 0,
+      totalEarnedSalary: Number(calc.salary.totalEarnedSalary) || 0,
+      additions: (calc.additions || []).map(a => ({ description: a.description, amount: Number(a.amount) || 0 })),
+      deductions: (calc.deductions || []).map(a => ({ description: a.description, amount: Number(a.amount) || 0 })),
+      finalSalary: Number(calc.salary.finalSalary ?? calc.salary.totalEarnedSalary) || 0,
+      calculatedAt: calc.calculatedAt || null,
+    } : null,
   };
 };
 
@@ -527,7 +551,7 @@ router.get('/api/salary/admin/overview', verifyToken, requireAdmin, async (req, 
           userId: s.userId, userName: s.name, month: m.month, dueDate: m.dueDate,
           gross: m.gross, advances: m.taken, amount: round2(Math.max(0, m.settlementDue)),
           negative: m.settlementDue < 0, fromCalculation: m.fromCalculation,
-          lastAttemptFailed: m.settlementStatus === 'failed', account: acc,
+          lastAttemptFailed: m.settlementStatus === 'failed', account: acc, breakdown: m,
         });
       }
     }

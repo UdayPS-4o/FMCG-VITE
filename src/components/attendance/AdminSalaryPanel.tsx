@@ -29,6 +29,7 @@ interface DueRow {
   fromCalculation: boolean;
   lastAttemptFailed: boolean;
   account: BankAccount | null;
+  breakdown?: SalaryMonth;
 }
 
 interface Overview {
@@ -63,6 +64,87 @@ const btn = 'px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-300 d
 const btnPrimary = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-900 dark:bg-white text-white dark:text-gray-900 hover:opacity-90 disabled:opacity-40';
 const input = 'w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white';
 
+/** Popup: how a month's final salary was worked out. */
+const BreakdownDialog: React.FC<{ due: DueRow; onClose: () => void }> = ({ due, onClose }) => {
+  const m = due.breakdown;
+  const c = m?.calculation;
+  const money = (n: number) => `₹${(Math.round((n || 0) * 100) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const Row = ({ label, sub, value, strong, tone }: { label: string; sub?: string; value: string; strong?: boolean; tone?: 'plus' | 'minus' }) => (
+    <div className={`flex items-start justify-between gap-3 py-1.5 ${strong ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-200'}`}>
+      <div>{label}{sub && <div className="text-xs font-normal text-gray-500 dark:text-gray-400">{sub}</div>}</div>
+      <div className={`whitespace-nowrap ${tone === 'plus' ? 'text-green-700 dark:text-green-400' : tone === 'minus' ? 'text-red-600 dark:text-red-400' : ''}`}>{value}</div>
+    </div>
+  );
+  const Hr = () => <div className="border-t border-dashed border-gray-200 dark:border-gray-700 my-1" />;
+  const Chip = ({ n, label, cls }: { n: number; label: string; cls: string }) => (
+    <div className={`rounded-lg px-2 py-2 text-center ${cls}`}><div className="text-lg font-semibold">{n}</div><div className="text-[11px]">{label}</div></div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-[99999] bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-xl bg-white dark:bg-gray-800 p-5 shadow-xl max-h-[90vh] overflow-auto text-sm" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h4 className="text-base font-semibold text-gray-900 dark:text-white">{due.userName}</h4>
+            <div className="text-xs text-gray-500 dark:text-gray-400">
+              {monthLabel(due.month)} salary · {c ? 'from Calculate Salary' : 'from attendance'}
+            </div>
+          </div>
+          <button className="text-gray-400 hover:text-gray-600 text-xl leading-none" onClick={onClose} aria-label="Close">×</button>
+        </div>
+
+        {!m ? (
+          <p className="mt-4 text-gray-500">Details not available. Reload the page and try again.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-4 gap-2 mt-4">
+              <Chip n={c ? c.presentDays : m.presentDays} label="Present" cls="bg-green-50 text-green-800 dark:bg-green-900/30 dark:text-green-300" />
+              <Chip n={c ? c.halfDays : m.halfDays} label="Half day" cls="bg-yellow-50 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300" />
+              <Chip n={c ? c.absentDays : (m.absentDays ?? 0) + (m.unmarkedDays ?? 0)} label={c ? 'Absent' : 'Absent / not marked'} cls="bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300" />
+              <Chip n={c ? c.weeklyOffPaidDays + c.weeklyOffUnpaidDays : (m.weeklyOffDays ?? 0)} label="Weekly off" cls="bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200" />
+            </div>
+
+            <div className="mt-4 rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2">
+              <Row label="Monthly salary" value={money(c ? c.monthlySalary : (m.monthlySalary ?? m.daily * m.daysInMonth))} />
+              <Row label="Per day" sub={`monthly salary ÷ ${m.daysInMonth} days`} value={money(c ? c.dailySalary : m.daily)} />
+              <Hr />
+              {c ? (
+                <>
+                  <Row label="Present days" sub={`${c.presentDays} × ${money(c.dailySalary)}`} value={money(c.presentDaysSalary)} />
+                  {c.halfDays > 0 && <Row label="Half days" sub={`${c.halfDays} × ½ day`} value={money(c.halfDaysSalary)} />}
+                  <Row label="Paid weekly offs" sub={`${c.weeklyOffPaidDays} paid, ${c.weeklyOffUnpaidDays} unpaid`} value={money(c.weeklyOffPaidAmount)} />
+                  <Hr />
+                  <Row label="Earned" value={money(c.totalEarnedSalary)} strong />
+                  {c.additions.map((a, i) => <Row key={`a${i}`} label={a.description || 'Addition'} value={`+ ${money(a.amount)}`} tone="plus" />)}
+                  {c.deductions.map((a, i) => <Row key={`d${i}`} label={a.description || 'Deduction'} value={`− ${money(a.amount)}`} tone="minus" />)}
+                </>
+              ) : (
+                <>
+                  <Row label="Present days" sub={`${m.presentDays} × ${money(m.daily)}`} value={money(m.presentDays * m.daily)} />
+                  {m.halfDays > 0 && <Row label="Half days" sub={`${m.halfDays} × ½ × ${money(m.daily)}`} value={money(m.halfDays * 0.5 * m.daily)} />}
+                  <Row label="Paid weekly offs" sub={`${m.weeklyOffPaidDays} of ${m.weeklyOffDays ?? 0} (only weeks with full attendance)`} value={money(m.offAmount)} />
+                </>
+              )}
+              <Hr />
+              <Row label="Final salary" value={money(due.gross)} strong />
+              <Row label="Advances already paid" value={`− ${money(due.advances)}`} tone="minus" />
+              <Hr />
+              <Row label="To pay" sub={`due ${dayLabel(due.dueDate)}`} value={inr(due.amount)} strong />
+            </div>
+
+            <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              {c
+                ? `Calculated${c.calculatedAt ? ` on ${dayLabel(c.calculatedAt)}` : ''} in Calculate Salary. Change it there and this updates.`
+                : 'Calculate Salary has not been run for this month, so this is worked out from attendance. Run Calculate Salary to add bonuses or deductions.'}
+            </p>
+          </>
+        )}
+        <button className={`${btn} w-full mt-4 py-2`} onClick={onClose}>Close</button>
+      </div>
+    </div>
+  );
+};
+
 const AdminSalaryPanel: React.FC<{
   onToast: (message: string, type: 'success' | 'error') => void;
   onPendingChange?: (n: number) => void;
@@ -77,6 +159,7 @@ const AdminSalaryPanel: React.FC<{
   const [utr, setUtr] = useState('');
   const [editSalary, setEditSalary] = useState<{ userId: number; value: string } | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [breakdown, setBreakdown] = useState<DueRow | null>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -336,7 +419,12 @@ const AdminSalaryPanel: React.FC<{
                 <tr key={`${d.userId}-${d.month}`}>
                   <td className={`${td} font-medium`}>{d.userName}</td>
                   <td className={td}>{monthLabel(d.month, 'en-IN', true)}<div className="text-xs text-gray-500">due {dayLabel(d.dueDate)}</div></td>
-                  <td className={td}>{inr(d.gross)}{!d.fromCalculation && <div className="text-xs text-gray-500">from attendance</div>}</td>
+                  <td className={td}>
+                    <button className="text-left group" onClick={() => setBreakdown(d)} title="See how this was calculated">
+                      <span className="underline decoration-dotted underline-offset-4 group-hover:text-blue-600 dark:group-hover:text-blue-400">{inr(d.gross)}</span>
+                      <div className="text-xs text-gray-500">{d.fromCalculation ? 'from Calculate Salary' : 'from attendance'}</div>
+                    </button>
+                  </td>
                   <td className={td}>−{inr(d.advances)}</td>
                   <td className={`${td} font-semibold`}>
                     {inr(d.amount)}
@@ -432,6 +520,8 @@ const AdminSalaryPanel: React.FC<{
           </div>
         </section>
       )}
+
+      {breakdown && <BreakdownDialog due={breakdown} onClose={() => setBreakdown(null)} />}
 
       {/* Pay dialog */}
       {pay && (

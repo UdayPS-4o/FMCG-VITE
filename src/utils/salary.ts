@@ -17,6 +17,30 @@ export interface SalaryMonth {
   requestable: number;
   settlementDue: number;
   settlementStatus: string | null;
+  monthlySalary?: number;
+  absentDays?: number;
+  unmarkedDays?: number;
+  weeklyOffDays?: number;
+  calculation?: SalaryCalculation | null;
+}
+
+/** Calculate Salary result for a month (admin overview only). */
+export interface SalaryCalculation {
+  monthlySalary: number;
+  dailySalary: number;
+  presentDays: number;
+  halfDays: number;
+  absentDays: number;
+  weeklyOffPaidDays: number;
+  weeklyOffUnpaidDays: number;
+  presentDaysSalary: number;
+  halfDaysSalary: number;
+  weeklyOffPaidAmount: number;
+  totalEarnedSalary: number;
+  additions: { description: string; amount: number }[];
+  deductions: { description: string; amount: number }[];
+  finalSalary: number;
+  calculatedAt: string | null;
 }
 
 export interface SalarySummary {
