@@ -4,12 +4,17 @@ import {
   BankAccount, SalaryRequest, SalarySettlement, SalarySummary, inr, monthLabel, dayLabel,
 } from '../../utils/salary';
 import { PulseLoadAnimation } from '../ui/loading';
+import SalaryBreakdownDialog from './SalaryBreakdownDialog';
 
 type Lang = 'en' | 'hi';
 const LANG_KEY = 'attendanceLang'; // shared with the Mark Attendance page
 
+const detailBtn = 'font-medium text-gray-900 dark:text-white text-left hover:text-blue-600 dark:hover:text-blue-400';
+const detailHint = 'text-xs font-normal text-blue-600 dark:text-blue-400 ml-1 whitespace-nowrap';
+
 const TEXT = {
   en: {
+    details: 'Details',
     loading: 'Loading salary...',
     loadFail: "Couldn't load salary",
     retry: 'Try again',
@@ -72,6 +77,7 @@ const TEXT = {
     cancelled: 'Request cancelled',
   },
   hi: {
+    details: 'विवरण',
     loading: 'वेतन लोड हो रहा है...',
     loadFail: 'वेतन लोड नहीं हो पाया',
     retry: 'फिर कोशिश करें',
@@ -176,6 +182,7 @@ const StaffSalaryPanel: React.FC<{ onToast: (message: string, type: 'success' | 
   const [form, setForm] = useState(emptyForm);
   const [ifscInfo, setIfscInfo] = useState<{ valid: boolean | null; bankName?: string; branch?: string } | null>(null);
   const [savingAcc, setSavingAcc] = useState(false);
+  const [detailMonth, setDetailMonth] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -401,7 +408,7 @@ const StaffSalaryPanel: React.FC<{ onToast: (message: string, type: 'success' | 
             {summary.months.map(m => (
               <div key={m.month} className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 text-sm">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-gray-900 dark:text-white">{monthLabel(m.month, locale)}</span>
+                  <button className={detailBtn} onClick={() => setDetailMonth(m.month)}>{monthLabel(m.month, locale)} <span className={detailHint}>{t.details} ›</span></button>
                   <span className={`text-[11px] px-2 py-0.5 rounded-full ${m.complete
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
                     : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'}`}>
@@ -503,7 +510,7 @@ const StaffSalaryPanel: React.FC<{ onToast: (message: string, type: 'success' | 
         {summary.months.filter(m => m.complete).map(m => (
           <div key={m.month} className="py-2 border-t border-gray-100 dark:border-gray-700 text-sm first:border-t-0">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-gray-900 dark:text-white">{monthLabel(m.month, locale)}</span>
+              <button className={detailBtn} onClick={() => setDetailMonth(m.month)}>{monthLabel(m.month, locale)} <span className={detailHint}>{t.details} ›</span></button>
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{t.payableOn(dayLabel(m.dueDate, locale))}</span>
             </div>
             <div className="flex justify-between mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -515,7 +522,7 @@ const StaffSalaryPanel: React.FC<{ onToast: (message: string, type: 'success' | 
         {settlements.filter(s => s.status !== 'failed').map(s => (
           <div key={s.id} className="py-2 border-t border-gray-100 dark:border-gray-700 text-sm first:border-t-0">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-gray-900 dark:text-white">{monthLabel(s.month, locale)}</span>
+              <button className={detailBtn} onClick={() => setDetailMonth(s.month)}>{monthLabel(s.month, locale)} <span className={detailHint}>{t.details} ›</span></button>
               <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CLS[s.status]}`}>
                 {s.status === 'paid' && s.paidAt ? t.paidOn(dayLabel(s.paidAt, locale)) : t.status[s.status]}
               </span>
@@ -531,6 +538,8 @@ const StaffSalaryPanel: React.FC<{ onToast: (message: string, type: 'success' | 
           <p className={muted}>{t.noPast}</p>
         )}
       </div>
+
+      {detailMonth && <SalaryBreakdownDialog month={detailMonth} lang={lang} onClose={() => setDetailMonth(null)} />}
     </div>
   );
 };

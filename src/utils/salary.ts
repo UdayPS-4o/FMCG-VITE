@@ -18,6 +18,7 @@ export interface SalaryMonth {
   settlementDue: number;
   settlementStatus: string | null;
   monthlySalary?: number;
+  days?: string; // one letter per day: P H A - W O .
   absentDays?: number;
   unmarkedDays?: number;
   weeklyOffDays?: number;

@@ -210,15 +210,18 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
   let offDays = 0;
   for (let day = `${ym}-01`; day <= upTo; day = addDays(day, 1)) {
     const st = statusMap.get(day);
+    const isOff = offs.includes(dow(day));
+    if (isOff) offDays++; // every weekly off, worked or not
     if (st === 'present') present++;
     else if (st === 'half_day') half++;
-    else if (offs.includes(dow(day))) offDays++;
+    else if (isOff) continue;
     else if (st === 'absent') absent++;
     else unmarked++;
   }
   // A weekly off is paid only if every working day of that Mon–Sun week (inside
   // this month, up to today) was a full present day. Same rule as Calculate Salary.
   let offPaid = 0;
+  const paidOffs = new Set();
   for (let day = `${ym}-01`; day <= upTo; day = addDays(day, 1)) {
     const w = dow(day);
     if (!offs.includes(w)) continue;
@@ -231,7 +234,19 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
       hasWorking = true;
       if (statusMap.get(x) !== 'present') { allPresent = false; break; }
     }
-    if (hasWorking && allPresent) offPaid++;
+    if (hasWorking && allPresent) { offPaid++; paidOffs.add(day); }
+  }
+  // One letter per day for the calendar: P present, H half day, A absent,
+  // - not marked, W paid weekly off, O unpaid weekly off, . not yet
+  let days = '';
+  for (let day = `${ym}-01`; day <= end; day = addDays(day, 1)) {
+    const st = statusMap.get(day);
+    if (day > upTo) days += '.';
+    else if (st === 'present') days += 'P';
+    else if (st === 'half_day') days += 'H';
+    else if (offs.includes(dow(day))) days += paidOffs.has(day) ? 'W' : 'O';
+    else if (st === 'absent') days += 'A';
+    else days += '-';
   }
   const working = (present + half * 0.5) * daily;
   const offAmount = offPaid * daily;
@@ -247,7 +262,7 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
     month: ym, complete, upTo, dueDate: dueDate(ym), daysInMonth: dim,
     daily: round2(daily), presentDays: present, halfDays: half, weeklyOffPaidDays: offPaid,
     working: round2(working), offAmount: round2(offAmount), gross: round2(gross), fromCalculation: !!calc,
-    monthlySalary: round2(monthly), absentDays: absent, unmarkedDays: unmarked, weeklyOffDays: offDays,
+    monthlySalary: round2(monthly), days, absentDays: absent, unmarkedDays: unmarked, weeklyOffDays: offDays,
     calculation: calc && calc.salary ? {
       monthlySalary: Number(calc.monthlySalary) || 0,
       dailySalary: Number(calc.dailySalary) || 0,
@@ -361,6 +376,51 @@ router.get('/api/salary/ifsc/:code', verifyToken, async (req, res) => {
 });
 
 // ─── staff ───────────────────────────────────────────────────────────────────
+/** Full detail of one month for the breakdown popup (paid months included). */
+const monthDetail = (d, userId, ym) => {
+  const calc = d.calculations.find(c => Number(c.userId) === Number(userId) && c.month === ym);
+  const monthly = calc && Number(calc.monthlySalary) > 0 ? Number(calc.monthlySalary) : monthlySalaryOf(d, userId);
+  if (!(monthly > 0)) return null;
+  const m = computeMonth(d, userId, ym, dayStatusOf(d, userId), monthly, weeklyOffOf(d, userId));
+  m.taken = round2(takenFrom(d, userId, ym));
+  m.settlementDue = round2(m.gross - m.taken);
+  const s = settlementOf(d, userId, ym);
+  m.settlementStatus = s ? s.status : null;
+  m.requestable = round2(Math.max(0, m.working - m.taken));
+  const settlement = s ? { status: s.status, amount: s.amount, gross: s.gross, advances: s.advances, paidAt: s.paidAt || null, mode: s.mode || '', utr: s.utr || '' } : null;
+  // a paid month keeps the figures it was paid with
+  if (s && s.status === 'paid') { m.gross = s.gross; m.taken = s.advances; m.settlementDue = s.amount; }
+  return { userId: Number(userId), userName: userName(d, userId), month: m, settlement };
+};
+
+const validMonth = (d, ym) => /^\d{4}-(0[1-9]|1[0-2])$/.test(ym) && ym <= d.today.slice(0, 7);
+
+router.get('/api/salary/my/month/:ym', verifyToken, async (req, res) => {
+  try {
+    const d = await loadAll();
+    if (!validMonth(d, req.params.ym)) return res.status(400).json({ success: false, message: 'Invalid month' });
+    const detail = monthDetail(d, Number(req.user.userId), req.params.ym);
+    if (!detail) return res.status(404).json({ success: false, message: 'Salary not set up' });
+    res.json({ success: true, ...detail });
+  } catch (e) {
+    console.error('salary month failed:', e);
+    res.status(500).json({ success: false, message: 'Failed to load month' });
+  }
+});
+
+router.get('/api/salary/admin/month/:userId/:ym', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const d = await loadAll();
+    if (!validMonth(d, req.params.ym)) return res.status(400).json({ success: false, message: 'Invalid month' });
+    const detail = monthDetail(d, Number(req.params.userId), req.params.ym);
+    if (!detail) return res.status(404).json({ success: false, message: 'Salary not set up' });
+    res.json({ success: true, ...detail });
+  } catch (e) {
+    console.error('salary admin month failed:', e);
+    res.status(500).json({ success: false, message: 'Failed to load month' });
+  }
+});
+
 router.get('/api/salary/my', verifyToken, async (req, res) => {
   try {
     const d = await loadAll();
@@ -551,7 +611,7 @@ router.get('/api/salary/admin/overview', verifyToken, requireAdmin, async (req, 
           userId: s.userId, userName: s.name, month: m.month, dueDate: m.dueDate,
           gross: m.gross, advances: m.taken, amount: round2(Math.max(0, m.settlementDue)),
           negative: m.settlementDue < 0, fromCalculation: m.fromCalculation,
-          lastAttemptFailed: m.settlementStatus === 'failed', account: acc, breakdown: m,
+          lastAttemptFailed: m.settlementStatus === 'failed', account: acc,
         });
       }
     }
@@ -903,4 +963,4 @@ if (process.env.NODE_ENV !== 'test') setInterval(pollProcessingPayouts, POLL_MS)
 
 module.exports = router;
 // exported for tests
-module.exports._internal = { summarize, allocate, computeMonth, loadAll };
+module.exports._internal = { monthDetail, summarize, allocate, computeMonth, loadAll };
