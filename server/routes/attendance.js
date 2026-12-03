@@ -786,8 +786,8 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
 
     // ─── Weekly Off Paid Leaves ──────────────────────────────────────────────
     // For each weekly-off day in the month, check if ALL working days in the
-    // same ISO week (Mon-Sun, bounded to this month) were marked present.
-    // Only then is that weekly-off day paid.
+    // 6 days before it (e.g. Sun-Fri for a Saturday off, bounded to this month)
+    // were marked present. Only then is that weekly-off day paid.
     let weeklyOffPaidDays   = 0;
     let weeklyOffUnpaidDays = 0;
 
@@ -797,12 +797,12 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
 
       if (!weeklyOffDays.includes(dow)) continue; // not a weekly-off day
 
-      // Find the Mon-Sun week window that contains this date
-      // We look at all calendar days in the month within ±6 days that are NOT weekly-off days
+      // The week for this off day is the 6 days before it: it starts the day
+      // after the previous weekly off (e.g. Sun–Fri for a Saturday off)
       const weekStart = new Date(date);
-      weekStart.setDate(date.getDate() - ((dow + 6) % 7)); // Monday of that week
-      const weekEnd   = new Date(weekStart);
-      weekEnd.setDate(weekStart.getDate() + 6); // Sunday of that week
+      weekStart.setDate(date.getDate() - 6);
+      const weekEnd   = new Date(date);
+      weekEnd.setDate(date.getDate() - 1);
 
       // Collect all working days in this week (within the month)
       let allPresent = true;

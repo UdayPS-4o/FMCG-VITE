@@ -218,19 +218,19 @@ const computeMonth = (d, userId, ym, statusMap, monthly, offs) => {
     else if (st === 'absent') absent++;
     else unmarked++;
   }
-  // A weekly off is paid only if every working day of that Mon–Sun week (inside
-  // this month, up to today) was a full present day. Same rule as Calculate Salary.
+  // A weekly off is paid only if every working day of the week leading up to
+  // it (the 6 days before it, e.g. Sun–Fri for a Saturday off; inside this
+  // month) was a full present day. Same rule as Calculate Salary.
   let offPaid = 0;
   const paidOffs = new Set();
   for (let day = `${ym}-01`; day <= upTo; day = addDays(day, 1)) {
     const w = dow(day);
     if (!offs.includes(w)) continue;
-    const weekStart = addDays(day, -((w + 6) % 7));
     let hasWorking = false;
     let allPresent = true;
-    for (let i = 0; i < 7; i++) {
-      const x = addDays(weekStart, i);
-      if (x.slice(0, 7) !== ym || x > upTo || offs.includes(dow(x))) continue;
+    for (let i = 1; i <= 6; i++) {
+      const x = addDays(day, -i);
+      if (x.slice(0, 7) !== ym || offs.includes(dow(x))) continue;
       hasWorking = true;
       if (statusMap.get(x) !== 'present') { allPresent = false; break; }
     }
