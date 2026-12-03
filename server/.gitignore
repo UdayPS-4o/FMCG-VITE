@@ -16,4 +16,5 @@ db/subscription.json
 db/subscriptions.json
 
 .env
-firebase.json.env.bak*
+firebase.json
+.env.bak*
