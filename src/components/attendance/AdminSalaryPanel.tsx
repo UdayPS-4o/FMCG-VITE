@@ -161,6 +161,19 @@ const AdminSalaryPanel: React.FC<{
     }
   };
 
+  // Undo a payment admin marked paid by hand (not RazorpayX payouts)
+  const undo = async (kind: 'requests' | 'settlements', id: string, label: string) => {
+    const reason = window.prompt(`Undo "${label}"? It will show as not paid again. Reason (optional):`, '');
+    if (reason === null) return;
+    try {
+      await attendanceApi(`/api/salary/admin/${kind}/${id}/undo`, 'POST', { reason });
+      onToast(kind === 'requests' ? 'Payment undone, request is waiting again' : 'Payment undone, salary is due again', 'success');
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  };
+
   const refresh = async (payoutId?: string) => {
     if (!payoutId) return;
     try {
@@ -305,6 +318,7 @@ const AdminSalaryPanel: React.FC<{
                         </>
                       )}
                       {r.status === 'processing' && auto && <button className={btn} onClick={() => refresh(r.payoutId)}>Check status</button>}
+                      {r.status === 'paid' && !r.payoutId && <button className={btn} onClick={() => undo('requests', r.id, `${r.userName} ${inr(r.paidAmount ?? r.amount)}`)}>Undo paid</button>}
                     </td>
                   </tr>
                 );
@@ -431,7 +445,10 @@ const AdminSalaryPanel: React.FC<{
                       <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CLS[s.status]}`}>{STATUS_LABEL[s.status]}</span>
                       {s.failureReason && <div className="text-xs text-red-600 mt-1">{s.failureReason}</div>}
                     </td>
-                    <td className={`${td} text-right`}>{s.status === 'processing' && auto && <button className={btn} onClick={() => refresh(s.payoutId)}>Check status</button>}</td>
+                    <td className={`${td} text-right whitespace-nowrap`}>
+                      {s.status === 'processing' && auto && <button className={btn} onClick={() => refresh(s.payoutId)}>Check status</button>}
+                      {s.status === 'paid' && !s.payoutId && <button className={btn} onClick={() => undo('settlements', s.id, `${s.userName} ${monthLabel(s.month, 'en-IN', true)} ${inr(s.amount)}`)}>Undo paid</button>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

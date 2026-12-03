@@ -432,7 +432,7 @@ router.get('/api/salary/my', verifyToken, async (req, res) => {
       .slice(0, 50)
       .map(r => ({ ...r, payoutId: undefined, accountLast4: (d.accounts.find(a => a.id === r.accountId) || {}).accountNumber?.slice(-4) || '' }));
     const settlements = d.settlements
-      .filter(s => Number(s.userId) === userId)
+      .filter(s => Number(s.userId) === userId && s.status !== 'undone')
       .sort((a, b) => b.month.localeCompare(a.month))
       .map(s => ({ ...s, payoutId: undefined }));
     res.json({
@@ -616,7 +616,7 @@ router.get('/api/salary/admin/overview', verifyToken, requireAdmin, async (req, 
       }
     }
     const settlements = d.settlements
-      .slice()
+      .filter(s => s.status !== 'undone')
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
       .slice(0, 200);
     res.json({ success: true, today: d.today, startMonth: d.cfg.startMonth, payout: payouts.info(), staff, requests, due, settlements });
@@ -683,6 +683,59 @@ router.post('/api/salary/admin/requests/:id/reject', verifyToken, requireAdmin, 
   } catch (e) {
     if (e.status) return res.status(e.status).json({ success: false, message: e.message });
     res.status(500).json({ success: false, message: 'Failed to reject request' });
+  }
+});
+
+// Undo a payment that was marked paid by hand (cash / bank / UPI entered by
+// admin). RazorpayX payouts can't be undone here: that money has left the account.
+const isManualPaid = (x) => x.status === 'paid' && !x.payoutId;
+const undoEntry = (x, req, reason) => ({
+  undoneAt: new Date().toISOString(), undoneBy: Number(req.user.userId),
+  undoneByName: req.adminUser ? req.adminUser.name : '', reason,
+  was: { amount: x.paidAmount ?? x.amount, mode: x.mode, utr: x.utr, paidAt: x.paidAt },
+});
+
+router.post('/api/salary/admin/settlements/:id/undo', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const reason = String((req.body || {}).reason || '').trim().slice(0, 200);
+    const s = await withLock(async () => {
+      const settlements = await readJson(FILES.settlements, []);
+      const x = settlements.find(y => y.id === req.params.id);
+      if (!x) throw Object.assign(new Error('Payment not found'), { status: 404 });
+      if (!isManualPaid(x)) throw Object.assign(new Error('Only payments marked paid by hand can be undone'), { status: 400 });
+      x.undoHistory = [...(x.undoHistory || []), undoEntry(x, req, reason)];
+      Object.assign(x, { status: 'undone', mode: undefined, utr: undefined, paidAt: undefined });
+      await writeJson(FILES.settlements, settlements);
+      return x;
+    });
+    res.json({ success: true, settlement: s });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ success: false, message: e.message });
+    res.status(500).json({ success: false, message: 'Failed to undo payment' });
+  }
+});
+
+router.post('/api/salary/admin/requests/:id/undo', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const reason = String((req.body || {}).reason || '').trim().slice(0, 200);
+    const r = await withLock(async () => {
+      const [requests, settlements] = await Promise.all([readJson(FILES.requests, []), readJson(FILES.settlements, [])]);
+      const x = requests.find(y => y.id === req.params.id);
+      if (!x) throw Object.assign(new Error('Request not found'), { status: 404 });
+      if (!isManualPaid(x)) throw Object.assign(new Error('Only payments marked paid by hand can be undone'), { status: 400 });
+      // the advance was already subtracted in a month that has been paid since
+      const locked = (x.allocations || []).map(a => a.month).find(ym =>
+        settlements.some(st => Number(st.userId) === Number(x.userId) && st.month === ym && isSettled(st)));
+      if (locked) throw Object.assign(new Error(`Undo the ${locked} monthly salary payment first`), { status: 400 });
+      x.undoHistory = [...(x.undoHistory || []), undoEntry(x, req, reason)];
+      Object.assign(x, { status: 'pending', allocations: [], paidAmount: undefined, mode: undefined, utr: undefined, paidAt: undefined, decidedAt: undefined, decidedBy: undefined, decidedByName: undefined });
+      await writeJson(FILES.requests, requests);
+      return x;
+    });
+    res.json({ success: true, request: r });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ success: false, message: e.message });
+    res.status(500).json({ success: false, message: 'Failed to undo payment' });
   }
 });
 

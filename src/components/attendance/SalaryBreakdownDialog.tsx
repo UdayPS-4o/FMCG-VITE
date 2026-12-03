@@ -20,7 +20,7 @@ const TEXT = {
     fromAtt: 'from attendance',
     soFar: (d: string) => `so far, till ${d}`,
     loadFail: "Couldn't load the details",
-    weekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+    weekdays: ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
     legend: { P: 'Present', H: 'Half day', A: 'Absent', '-': 'Not marked', W: 'Paid weekly off', O: 'Unpaid weekly off' } as Record<string, string>,
     present: 'Present', half: 'Half day', absent: 'Absent', offs: 'Weekly off',
     monthly: 'Monthly salary',
@@ -52,7 +52,7 @@ const TEXT = {
     fromAtt: 'हाज़िरी से',
     soFar: (d: string) => `अब तक, ${d} तक`,
     loadFail: 'विवरण लोड नहीं हो सका',
-    weekdays: ['सो', 'मं', 'बु', 'गु', 'शु', 'श', 'र'],
+    weekdays: ['र', 'सो', 'मं', 'बु', 'गु', 'शु', 'श'],
     legend: { P: 'हाज़िर', H: 'आधा दिन', A: 'ग़ैरहाज़िर', '-': 'दर्ज नहीं', W: 'साप्ताहिक छुट्टी (भुगतान)', O: 'साप्ताहिक छुट्टी (बिना भुगतान)' } as Record<string, string>,
     present: 'हाज़िर', half: 'आधा दिन', absent: 'ग़ैरहाज़िर', offs: 'साप्ताहिक छुट्टी',
     monthly: 'मासिक वेतन',
@@ -93,7 +93,7 @@ const DAY_CLS: Record<string, string> = {
 /** Month calendar from the one-letter-per-day string. */
 const MonthCalendar: React.FC<{ ym: string; days: string; t: typeof TEXT['en'] }> = ({ ym, days, t }) => {
   const [y, m] = ym.split('-').map(Number);
-  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // Monday first
+  const lead = new Date(y, m - 1, 1).getDay(); // Sunday first
   const used = new Set(days.split('').filter(c => c !== '.'));
   return (
     <div className="mt-4">
