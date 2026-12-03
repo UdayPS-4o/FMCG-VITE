@@ -11,6 +11,7 @@ import AttendanceSettingsModal from '../../components/attendance/AttendanceSetti
 import BackfillModal from '../../components/attendance/BackfillModal';
 import DaySummaryPanel from '../../components/attendance/DaySummaryPanel';
 import LeaveRequestsPanel from '../../components/attendance/LeaveRequestsPanel';
+import AdminSalaryPanel from '../../components/attendance/AdminSalaryPanel';
 import {
   AttendanceSettings,
   LeaveRequest,
@@ -359,7 +360,14 @@ const AdminAttendance: React.FC = () => {
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
 
-  const [activeTab, setActiveTab] = useState<'attendance' | 'leaves' | 'locations'>('attendance');
+  const [activeTab, setActiveTab] = useState<'attendance' | 'leaves' | 'locations' | 'salary'>('attendance');
+  const [salaryPending, setSalaryPending] = useState(0);
+  // Badge on the Salary tab before it is opened
+  useEffect(() => {
+    attendanceApi<{ requests: { status: string }[] }>('/api/salary/admin/overview')
+      .then(d => setSalaryPending(d.requests.filter(r => r.status === 'pending').length))
+      .catch(() => {});
+  }, []);
   const [attSettings, setAttSettings] = useState<AttendanceSettings | null>(null);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [leavesLoading, setLeavesLoading] = useState(false);
@@ -1428,6 +1436,18 @@ const AdminAttendance: React.FC = () => {
                 >
                   📍 Live Locations
                 </button>
+                <button
+                  onClick={() => setActiveTab('salary')}
+                  className={`py-2 px-1 border-b-2 font-medium text-sm ${activeTab === 'salary'
+                    ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+                    }`}
+                >
+                  💰 Salary
+                  {salaryPending > 0 && (
+                    <span className="ml-1.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-semibold">{salaryPending}</span>
+                  )}
+                </button>
               </nav>
             </div>
           </div>
@@ -1934,6 +1954,14 @@ const AdminAttendance: React.FC = () => {
               loading={leavesLoading}
               onReload={fetchLeaves}
               onToast={(message, type) => setToast({ message, type })}
+            />
+          )}
+
+          {/* Salary Tab */}
+          {activeTab === 'salary' && (
+            <AdminSalaryPanel
+              onToast={(message, type) => setToast({ message, type })}
+              onPendingChange={setSalaryPending}
             />
           )}
 

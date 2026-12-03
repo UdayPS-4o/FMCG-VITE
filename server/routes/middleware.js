@@ -15,6 +15,7 @@ const PUBLIC_API_PATHS = [
   '/api/test-details/',
   '/api/app/',          // App routes have their own auth — exclude from global middleware
   '/api/invoice-pdfs/', // Public PDF hosting for AOC WhatsApp API (no session needed)
+  '/api/salary/payout-webhook', // RazorpayX payout webhook, checked by signature
 ];
 
 // Extract JWT token from Authorization header

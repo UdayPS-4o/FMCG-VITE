@@ -7,6 +7,7 @@ import constants from '../../constants';
 import Toast from '../../components/ui/toast/Toast';
 import { PulseLoadAnimation } from '../../components/ui/loading';
 import { LeaveRequest, LEAVE_TYPE_LABEL, attendanceApi } from '../../utils/attendance';
+import StaffSalaryPanel from '../../components/attendance/StaffSalaryPanel';
 
 // ─── Attendance Calendar ─────────────────────────────────────────────────────
 interface CalendarProps {
@@ -206,6 +207,8 @@ const AttendanceHistory: React.FC = () => {
   const [visibleSalarySlip, setVisibleSalarySlip] = useState<VisibleSalarySlip | null>(null);
   const [myWeeklyOff, setMyWeeklyOff] = useState<number[] | null>(null);
   const [myLeaves, setMyLeaves] = useState<LeaveRequest[]>([]);
+  const [tab, setTab] = useState<'attendance' | 'salary'>(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'salary' ? 'salary' : 'attendance');
 
   useEffect(() => {
     attendanceApi<{ weeklyOffDays: number[]; leaves: LeaveRequest[] }>('/api/attendance/my-settings')
@@ -378,6 +381,27 @@ const AttendanceHistory: React.FC = () => {
             </button>
           </div>
 
+          {/* Tabs */}
+          <div className="mb-6 border-b border-gray-200 dark:border-gray-700">
+            <nav className="-mb-px flex gap-6">
+              {(['attendance', 'salary'] as const).map(tb => (
+                <button
+                  key={tb}
+                  onClick={() => setTab(tb)}
+                  className={`py-2 px-1 border-b-2 font-medium text-sm ${tab === tb
+                    ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300'}`}
+                >
+                  {tb === 'attendance' ? '📅 Attendance · हाज़िरी' : '💰 Salary · वेतन'}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          {tab === 'salary' && <StaffSalaryPanel onToast={(message, type) => setToast({ message, type })} />}
+
+          {tab === 'attendance' && (
+          <>
           {/* Month/Year Filter and Salary Slip */}
           <div className="mb-6">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -534,6 +558,8 @@ const AttendanceHistory: React.FC = () => {
                 </>
               )}
             </>
+          )}
+          </>
           )}
         </div>
       </div>

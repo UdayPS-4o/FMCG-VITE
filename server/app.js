@@ -88,7 +88,11 @@ app.use(morgan('dev'));
 app.use(cookieParser());
 
 const spawn = require('child_process').spawn;// app.use(express.static(80/public'));
-app.use(bodyParser.json({ limit: '200mb' })); // for parsing application/json with increased limit for images
+app.use(bodyParser.json({
+  limit: '200mb',
+  // Payout webhooks are signed over the raw body, so keep a copy for that path
+  verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/salary/payout-webhook')) req.rawBody = buf; },
+})); // for parsing application/json with increased limit for images
 app.use(bodyParser.urlencoded({ extended: true, limit: '200mb' })); // for parsing application/x-www-form-urlencoded
 
 // This host is the API only — the web app is served by Vercel. Send the UI entry points there.
@@ -568,6 +572,10 @@ app.use('/api', approvalRoutes);
 
 const attendanceRoutes = require('./routes/attendance');
 app.use(attendanceRoutes);
+
+// Salary requests, bank accounts and payouts
+const salaryRoutes = require('./routes/salary');
+app.use(salaryRoutes);
 
 // AI proxy routes (Gemini key stays on server)
 const aiRoutes = require('./routes/ai');
