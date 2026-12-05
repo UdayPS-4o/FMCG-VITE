@@ -35,7 +35,7 @@ interface DueRow {
 interface Overview {
   today: string;
   startMonth: string;
-  payout: { provider: string; automatic: boolean; testMode: boolean; misconfigured: boolean };
+  payout: { provider: string; automatic: boolean; testMode: boolean; misconfigured: boolean; wanted?: string };
   staff: StaffRow[];
   requests: SalaryRequest[];
   due: DueRow[];
@@ -237,19 +237,21 @@ const AdminSalaryPanel: React.FC<{
     ? `upi://pay?pa=${encodeURIComponent(payAccount.upiId)}&pn=${encodeURIComponent(payAccount.holderName)}&am=${payValue}&cu=INR&tn=${encodeURIComponent('Salary')}`
     : '';
 
+  const providerName = data.payout.provider === 'cashfree' ? 'Cashfree' : 'RazorpayX';
+
   return (
     <div className="space-y-6">
       {/* Payout mode */}
       {auto ? (
         <div className={`rounded-lg px-4 py-3 text-sm ${data.payout.testMode ? 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300' : 'bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-300'}`}>
           {data.payout.testMode
-            ? 'Automatic payouts are on in TEST mode (RazorpayX test keys). No real money moves.'
-            : 'Automatic payouts are on. "Approve and pay" sends money by IMPS straight away.'}
+            ? `Automatic payouts are on in TEST mode (${providerName} test keys). No real money moves.`
+            : `Automatic payouts are on through ${providerName}. "Approve and pay" sends money by IMPS straight away.`}
         </div>
       ) : (
         <div className="rounded-lg px-4 py-3 text-sm bg-gray-50 text-gray-700 dark:bg-gray-700/40 dark:text-gray-300">
           Manual payouts: pay from your bank or UPI app, then enter the UTR here.
-          {data.payout.misconfigured && <span className="block text-red-600 dark:text-red-400 mt-1">PAYOUT_PROVIDER is set to razorpayx but the RazorpayX keys are missing in server/.env.</span>}
+          {data.payout.misconfigured && <span className="block text-red-600 dark:text-red-400 mt-1">PAYOUT_PROVIDER is set to {data.payout.wanted || 'a provider'} but its API keys are missing in server/.env.</span>}
         </div>
       )}
 

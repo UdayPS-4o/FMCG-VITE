@@ -9,7 +9,17 @@
 //     RAZORPAYX_WEBHOOK_SECRET                 secret set on the webhook in the dashboard
 //   Webhook URL to add in RazorpayX (events payout.processed / reversed / failed /
 //   rejected / updated): <PUBLIC_BASE_URL>/api/salary/payout-webhook
+// PAYOUT_PROVIDER=cashfree: sends an IMPS transfer through Cashfree Payouts (V2 API).
+//     CASHFREE_CLIENT_ID, CASHFREE_CLIENT_SECRET   Payouts API keys (Developers > Payouts)
+//     CASHFREE_ENV=test | prod                     test = sandbox, no real money
+//     CASHFREE_PUBLIC_KEY_PATH (optional)          .pem from 2FA > Public Key; not needed
+//                                                  when this server's IP is whitelisted
+//   Webhook (V2, signed with the client secret, no separate secret):
+//     <PUBLIC_BASE_URL>/api/salary/payout-webhook
+// Without a webhook the server still checks "Sending" payouts every 2 minutes.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 require('dotenv').config();
 
 const API = 'https://api.razorpay.com/v1';
@@ -19,15 +29,20 @@ const provider = () => (process.env.PAYOUT_PROVIDER || 'manual').trim().toLowerC
 const rzpConfigured = () =>
   !!(process.env.RAZORPAYX_KEY_ID && process.env.RAZORPAYX_KEY_SECRET && process.env.RAZORPAYX_ACCOUNT_NUMBER);
 
+const cfConfigured = () => !!(process.env.CASHFREE_CLIENT_ID && process.env.CASHFREE_CLIENT_SECRET);
+const cfTest = () => (process.env.CASHFREE_ENV || 'test').trim().toLowerCase() !== 'prod';
+const configured = () => (provider() === 'razorpayx' ? rzpConfigured() : provider() === 'cashfree' ? cfConfigured() : false);
+
 /** True when "Approve and pay" sends money automatically. */
-const isAutomatic = () => provider() === 'razorpayx' && rzpConfigured();
+const isAutomatic = () => ['razorpayx', 'cashfree'].includes(provider()) && configured();
 
 const info = () => ({
-  provider: isAutomatic() ? 'razorpayx' : 'manual',
+  provider: isAutomatic() ? provider() : 'manual',
   automatic: isAutomatic(),
-  testMode: isAutomatic() && String(process.env.RAZORPAYX_KEY_ID).startsWith('rzp_test_'),
+  testMode: isAutomatic() && (provider() === 'cashfree' ? cfTest() : String(process.env.RAZORPAYX_KEY_ID).startsWith('rzp_test_')),
   // Set but incomplete: tell admin why it is still manual
-  misconfigured: provider() === 'razorpayx' && !rzpConfigured(),
+  misconfigured: ['razorpayx', 'cashfree'].includes(provider()) && !configured(),
+  wanted: provider(),
 });
 
 const rzp = async (method, urlPath, body, extraHeaders = {}) => {
@@ -88,8 +103,7 @@ const ensureFundAccount = async (account, user) => {
  * Send money. referenceId must be unique per attempt: RazorpayX uses it as the
  * idempotency key, so a double click never pays twice.
  */
-const createPayout = async ({ referenceId, amount, account, user, narration }) => {
-  if (!isAutomatic()) throw new Error('Automatic payouts are not set up');
+const rzpCreatePayout = async ({ referenceId, amount, account, user, narration }) => {
   const fundAccountId = await ensureFundAccount(account, user);
   const payout = await rzp('POST', '/payouts', {
     account_number: process.env.RAZORPAYX_ACCOUNT_NUMBER,
@@ -106,9 +120,9 @@ const createPayout = async ({ referenceId, amount, account, user, narration }) =
   return { fundAccountId, ...fromPayout(payout) };
 };
 
-const getPayout = async (payoutId) => fromPayout(await rzp('GET', `/payouts/${encodeURIComponent(payoutId)}`));
+const rzpGetPayout = async (payoutId) => fromPayout(await rzp('GET', `/payouts/${encodeURIComponent(payoutId)}`));
 
-const verifyWebhook = (rawBody, signature) => {
+const rzpVerifyWebhook = (rawBody, signature) => {
   const secret = process.env.RAZORPAYX_WEBHOOK_SECRET;
   if (!secret || !rawBody || !signature) return false;
   const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
@@ -118,10 +132,122 @@ const verifyWebhook = (rawBody, signature) => {
 };
 
 /** Webhook body → payout update, or null for events we don't use. */
-const parseWebhook = (body) => {
+const rzpParseWebhook = (body) => {
   const entity = body && body.payload && body.payload.payout && body.payload.payout.entity;
   if (!entity || !String(body.event || '').startsWith('payout.')) return null;
   return fromPayout(entity);
 };
+
+
+// ─── Cashfree Payouts (V2) ───────────────────────────────────────────────────
+const cfBase = () => (cfTest() ? 'https://sandbox.cashfree.com/payout' : 'https://api.cashfree.com/payout');
+
+// 2FA by public key: RSA-OAEP(SHA1) of "<clientId>.<unix seconds>", base64.
+// Only sent when CASHFREE_PUBLIC_KEY_PATH is set (otherwise the IP is whitelisted).
+let cfKeyCache = null;
+const cfSignature = () => {
+  const keyPath = process.env.CASHFREE_PUBLIC_KEY_PATH;
+  if (!keyPath) return null;
+  if (!cfKeyCache) cfKeyCache = fs.readFileSync(path.resolve(__dirname, '..', keyPath), 'utf8');
+  const plain = Buffer.from(`${process.env.CASHFREE_CLIENT_ID}.${Math.floor(Date.now() / 1000)}`);
+  return crypto.publicEncrypt({ key: cfKeyCache, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha1' }, plain).toString('base64');
+};
+
+const cf = async (method, urlPath, body) => {
+  const headers = {
+    'x-client-id': process.env.CASHFREE_CLIENT_ID,
+    'x-client-secret': process.env.CASHFREE_CLIENT_SECRET,
+    'x-api-version': '2024-01-01',
+    'Content-Type': 'application/json',
+  };
+  const sig = cfSignature();
+  if (sig) headers['x-cf-signature'] = sig;
+  const res = await fetch(`${cfBase()}${urlPath}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error((data && data.message) || `Cashfree error ${res.status}`);
+    err.status = res.status;
+    err.code = data && data.code;
+    throw err;
+  }
+  return data;
+};
+
+// Cashfree transfer status → our status
+const cfMapStatus = (s) => {
+  const v = String(s || '').toUpperCase();
+  if (v === 'SUCCESS' || v === 'COMPLETED') return 'paid';
+  if (['FAILED', 'REJECTED', 'REVERSED', 'MANUALLY_REJECTED'].includes(v)) return 'failed';
+  return 'processing'; // RECEIVED, PENDING, QUEUED, APPROVAL_PENDING, …
+};
+
+const fromTransfer = (t) => ({
+  payoutId: t.transfer_id, // our own id; status is looked up by it
+  rawStatus: t.status_code || t.status,
+  status: cfMapStatus(t.status),
+  utr: t.transfer_utr || '',
+  mode: t.transfer_mode || 'IMPS',
+  failureReason: t.status_description || '',
+  referenceId: t.transfer_id || '',
+});
+
+const cfCreatePayout = async ({ referenceId, amount, account, narration }) => {
+  const transferId = referenceId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 40);
+  try {
+    const t = await cf('POST', '/transfers', {
+      transfer_id: transferId,
+      transfer_amount: Math.round(amount * 100) / 100,
+      transfer_currency: 'INR',
+      transfer_mode: 'imps',
+      beneficiary_details: {
+        beneficiary_name: String(account.holderName || 'Staff').replace(/[^a-zA-Z ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Staff',
+        beneficiary_instrument_details: { bank_account_number: account.accountNumber, bank_ifsc: account.ifsc },
+        ...(account.mobile ? { beneficiary_contact_details: { beneficiary_phone: account.mobile } } : {}),
+      },
+      transfer_remarks: String(narration || 'Salary').replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 70),
+    });
+    return { fundAccountId: null, ...fromTransfer({ transfer_id: transferId, ...t }) };
+  } catch (err) {
+    // 5xx / network error: the transfer may still go through. Don't mark it
+    // failed (a retry would pay twice); keep it "Sending" for the status check.
+    if (!err.status || err.status >= 500) {
+      return { fundAccountId: null, payoutId: transferId, rawStatus: 'UNKNOWN', status: 'processing', utr: '', mode: 'IMPS', failureReason: '' };
+    }
+    throw err;
+  }
+};
+
+const cfGetPayout = async (transferId) => fromTransfer(await cf('GET', `/transfers?transfer_id=${encodeURIComponent(transferId)}`));
+
+// V2 webhooks: base64 HMAC-SHA256 of (x-webhook-timestamp + raw body), keyed with the client secret
+const cfVerifyWebhook = (rawBody, headers) => {
+  const secret = process.env.CASHFREE_CLIENT_SECRET;
+  const sig = headers['x-webhook-signature'];
+  const ts = headers['x-webhook-timestamp'];
+  if (!secret || !rawBody || !sig || !ts) return false;
+  const expected = crypto.createHmac('sha256', secret).update(String(ts) + rawBody.toString('utf8')).digest('base64');
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(sig));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+const cfParseWebhook = (body) => {
+  const t = body && body.data;
+  if (!t || !t.transfer_id || !String(body.type || '').startsWith('TRANSFER_')) return null;
+  return fromTransfer(t);
+};
+
+// ─── provider switch ─────────────────────────────────────────────────────────
+const createPayout = async (args) => {
+  if (!isAutomatic()) throw new Error('Automatic payouts are not set up');
+  return provider() === 'cashfree' ? cfCreatePayout(args) : rzpCreatePayout(args);
+};
+const getPayout = (id) => (provider() === 'cashfree' ? cfGetPayout(id) : rzpGetPayout(id));
+/** headers: the request headers; the provider is told apart by its signature header */
+const verifyWebhook = (rawBody, headers) => {
+  if (headers['x-webhook-signature']) return cfVerifyWebhook(rawBody, headers);
+  return rzpVerifyWebhook(rawBody, headers['x-razorpay-signature']);
+};
+const parseWebhook = (body, headers) => (headers['x-webhook-signature'] ? cfParseWebhook(body) : rzpParseWebhook(body));
 
 module.exports = { info, isAutomatic, createPayout, getPayout, verifyWebhook, parseWebhook };

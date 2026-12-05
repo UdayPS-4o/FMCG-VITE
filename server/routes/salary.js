@@ -975,10 +975,10 @@ router.post('/api/salary/admin/payouts/refresh', verifyToken, requireAdmin, asyn
 // the login middleware via PUBLIC_API_PATHS.
 router.post('/api/salary/payout-webhook', async (req, res) => {
   try {
-    if (!payouts.verifyWebhook(req.rawBody, req.headers['x-razorpay-signature'])) {
+    if (!payouts.verifyWebhook(req.rawBody, req.headers)) {
       return res.status(400).json({ success: false });
     }
-    const update = payouts.parseWebhook(req.body);
+    const update = payouts.parseWebhook(req.body, req.headers);
     if (update) await applyProviderUpdate(update);
     res.json({ success: true });
   } catch (e) {
