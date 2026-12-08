@@ -301,6 +301,7 @@ function recordOutgoing(evt) {
         templateName: evt.templateName || null,
         interactiveBody: evt.interactiveBody || null,
         interactiveHeader: evt.interactiveHeader || null,
+        imageUrl: evt.imageUrl || null,
         documentUrl: evt.documentUrl || null,
         documentFilename: evt.documentFilename || null,
         interactiveType: evt.interactiveType || null,
@@ -611,7 +612,7 @@ function handlePm2Line(line, logName, { rescan = false } = {}) {
                 }
                 recordOutgoing({
                     source: 'pm2:' + logName,
-                    messageId: null,
+                    messageId: d.messageId || null,
                     to: d.to,
                     name: null,
                     type: d.type || 'text',
@@ -619,6 +620,7 @@ function handlePm2Line(line, logName, { rescan = false } = {}) {
                     body: d.body || d.interactiveBody || d.templateName || 'Sent',
                     interactiveBody: d.interactiveBody || null,
                     interactiveHeader: d.interactiveHeader || null,
+                    imageUrl: d.imageUrl || null,
                     documentUrl: d.documentUrl || null,
                     documentFilename: d.documentFilename || null,
                     interactiveType: d.interactiveType || null,

@@ -378,6 +378,9 @@ function MessageBubble({
         ) : msg.type === 'image' && msg.imageUrl ? (
           <div onClick={() => onImageClick(msg.imageUrl!)} className="wa-img-link" style={{ cursor: 'pointer' }}>
             <img src={msg.imageUrl} alt="Photo" className="wa-img" />
+            {msg.body && msg.body !== 'Photo' && (
+              <div className="wa-body" style={{ maxWidth: 280, paddingTop: 6 }}>{msg.body}</div>
+            )}
           </div>
         ) : msg.type === 'audio' && msg.audioUrl ? (
           <audio controls src={msg.audioUrl} className="wa-audio-player" />
@@ -390,6 +393,9 @@ function MessageBubble({
               <div className="wa-body">{msg.body || msg.interactiveBody}</div>
             )}
             <DocPreview url={msg.documentUrl} filename={msg.documentFilename} />
+            {msg.type === 'document' && msg.body && msg.body !== msg.documentFilename && (
+              <div className="wa-body" style={{ paddingTop: 6 }}>{msg.body}</div>
+            )}
           </>
         ) : msg.type === 'interactive' && !isOut ? (
           <div className="wa-interactive">
