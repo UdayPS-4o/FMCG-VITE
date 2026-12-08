@@ -219,6 +219,7 @@ if (!fs.existsSync(LOG_DIR)) {
 // replies. It is started at the bottom of this file, once logWebhookEvent and
 // the HTTP server exist.
 const outboundIngest = require('./outbound-ingest');
+const flowMirror = require('./flow-mirror');
 
 function logWebhookEvent(payload, meta = {}) {
   const entry = {
@@ -606,6 +607,9 @@ app.post('/webhook', (req, res) => {
   const entry = logWebhookEvent(payload, {
     ip: req.ip || req.socket?.remoteAddress,
   });
+
+  // Mirror the cxbot flow bot's menu reply into the inbox (cxbot never reports it).
+  flowMirror.onInbound(payload, logWebhookEvent).catch((e) => console.error('[FLOW MIRROR]', e.message));
 
   console.log('\n[WA WEBHOOK] Event received @', entry.receivedAt);
   console.dir(payload, { depth: null });
