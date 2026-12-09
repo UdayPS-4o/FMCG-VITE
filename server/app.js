@@ -26,6 +26,34 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// ── /api/flow reverse-proxy → flow-api (port 3190, src/flow-api.js) ────────
+// Data endpoints for the cxbot Flow Builder (balance / ledger / bill).
+// GET only; flow-api itself checks the x-flow-key header.
+// Example: GET /api/flow/balance?phone=91... → GET http://127.0.0.1:3190/flow/balance?phone=91...
+app.use('/api/flow', (req, res) => {
+  if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'method not allowed' });
+  const proxyReq = require('http').request(
+    {
+      hostname: '127.0.0.1',
+      port: 3190,
+      path: '/flow' + (req.url || ''),
+      method: 'GET',
+      headers: { 'x-flow-key': req.headers['x-flow-key'] || '' },
+      timeout: 90000,
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode, { 'content-type': proxyRes.headers['content-type'] || 'application/json' });
+      proxyRes.pipe(res, { end: true });
+    }
+  );
+  proxyReq.on('timeout', () => proxyReq.destroy(new Error('timeout')));
+  proxyReq.on('error', (err) => {
+    console.error('[PROXY /api/flow] Error forwarding to port 3190:', err.message);
+    if (!res.headersSent) res.status(502).json({ ok: false, error: 'flow-api unavailable' });
+  });
+  proxyReq.end();
+});
 // ────────────────────────────────────────────────────────────────────────────
 
 const PORT = process.env.PORT || 8000;

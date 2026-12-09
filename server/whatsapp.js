@@ -512,6 +512,21 @@ function forwardToFmcgApi(payload) {
     });
 }
 
+/**
+ * Chat messages (text / button / list replies) are now answered by the cxbot
+ * Flow Builder bot + flow-api (fmcg/src/flow-api.js). api-server's old bot can
+ * no longer reply (cxbot getcsrf 403) but still runs the same FoxPro programs
+ * (balance / ledger / bill) on every message, and running them twice at once
+ * fails with "File access is denied" on outputalance\<phone>.txt.
+ * So only forward what the flow does not handle. Set FMCG_API_FORWARD_CHAT=1
+ * to restore the old behaviour.
+ */
+function shouldForwardToFmcgApi(payload) {
+  if (process.env.FMCG_API_FORWARD_CHAT === '1') return true;
+  const t = payload?.event === 'message_received' && payload?.messages?.type;
+  return !(t === 'text' || t === 'interactive' || t === 'button');
+}
+
 /** Is this webhook payload a WhatsApp Commerce catalogue order? */
 function isCatalogueOrder(payload) {
   return payload?.event === 'message_received' && payload?.messages?.type === 'order';
@@ -685,7 +700,7 @@ app.post('/webhook', (req, res) => {
       processCatalogueOrder(payload).catch((e) =>
         console.error('[WA WEBHOOK] processCatalogueOrder error:', e.message)
       );
-    } else {
+    } else if (shouldForwardToFmcgApi(payload)) {
       forwardToFmcgApi(payload);
     }
   } catch (orderErr) {

@@ -42,25 +42,38 @@ function flowKey() {
     try { return fs.readFileSync(FLOW_KEY_FILE, 'utf8').trim(); } catch { return ''; }
 }
 
-/** Ask flow-api for the party's bill list (same call the flow makes). */
-function fetchBills(phone10) {
+/** GET a flow-api endpoint; resolves { status, json } or null. */
+function flowGet(pathAndQuery, timeout = 8000) {
     return new Promise((resolve) => {
         const key = flowKey();
         if (!key) return resolve(null);
-        const req = http.get(`${FLOW_API}/flow/bills?phone=${phone10}`, { headers: { 'x-flow-key': key }, timeout: 8000 }, (res) => {
+        const req = http.get(`${FLOW_API}${pathAndQuery}`, { headers: { 'x-flow-key': key }, timeout }, (res) => {
             let s = '';
             res.on('data', (d) => (s += d));
             res.on('end', () => {
-                try {
-                    const j = JSON.parse(s);
-                    resolve(res.statusCode === 200 && j.bills && j.bills.length ? j.bills : []);
-                } catch { resolve(null); }
+                try { resolve({ status: res.statusCode, json: JSON.parse(s) }); } catch { resolve(null); }
             });
         });
         req.on('timeout', () => req.destroy());
         req.on('error', () => resolve(null));
     });
 }
+
+/** Ask flow-api for the party's bill list (same call the flow makes). */
+async function fetchBills(phone10) {
+    const r = await flowGet(`/flow/bills?phone=${phone10}`);
+    if (!r) return null;
+    return r.status === 200 && r.json.bills && r.json.bills.length ? r.json.bills : [];
+}
+
+// ── Stock ──
+// Only "stock?<CO>" (e.g. "Stock? Kk", "stock?KK", "stock kk") does anything:
+// flow-api checks the sender's number in output/company/<CO>.txt (or MAIN.txt)
+// and sends that company's stock PDF, or a "not authorized" text.
+// "stock" alone gets no reply, and no company list is shown to anyone.
+const STOCK_WITH_CO_RE = /^\s*stock[\s?!.,:-]*([a-z0-9]{1,4})\s*$/i;
+const COMPANY_DIR = path.join(__dirname, '..', '..', 'output', 'company');
+const isCompany = (co) => co.toUpperCase() !== 'MAIN' && fs.existsSync(path.join(COMPANY_DIR, co.toUpperCase() + '.txt'));
 
 function inboundText(p) {
     const m = p.messages || {};
@@ -100,6 +113,14 @@ async function onInbound(p, logWebhookEvent) {
     };
 
     let evt = null;
+    const stockCo = msg.kind === 'text' && msg.value.match(STOCK_WITH_CO_RE);
+    if (stockCo && isCompany(stockCo[1])) {
+        // Not a flow keyword: send the PDF ourselves. flow-api logs the real
+        // message ([WA_OUTGOING]) so nothing is mirrored here.
+        const r = await flowGet(`/flow/stock?phone=${phone10}&company=${encodeURIComponent(stockCo[1])}&deliver=1`, 90000);
+        console.log(`[FLOW MIRROR] ${phone10} "${msg.value}" → stock ${stockCo[1].toUpperCase()}: ${r ? r.status : 'no response'}`);
+        return;
+    }
     if (msg.kind === 'text' && START_RE.test(msg.value)) {
         evt = { type: 'interactive', interactiveType: 'button', body: MAIN_MENU.body, interactiveBody: MAIN_MENU.body, interactiveButtons: MAIN_MENU.buttons };
     } else if (msg.kind === 'tap' && msg.value === 'Ledger & Bill') {
