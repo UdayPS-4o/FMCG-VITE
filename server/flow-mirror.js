@@ -32,8 +32,9 @@ const SUB_MENU = {
 const BILL_QUESTION = 'Please reply with your bill number (e.g. A-4930)';
 const BILL_LIST_BODY = 'Tap a bill below to get its PDF:';
 
-// Flow Start keywords: hi, hello, Balance?, ledger?
-const START_RE = /^\s*(hi|hello|balance\??|ledger\??)\s*$/i;
+// Flow Start keywords: hi, hello, Balance?, ledger?, ledger, menu,
+// hii, hiii, hey, hlo, ledger fy, ledger fy?, ledger fy ?, balance, bal
+const START_RE = /^\s*(hi{1,3}|hello|hey|hlo|balance\??|bal|ledger\??|ledger fy ?\??|menu)\s*$/i;
 
 const FLOW_API = 'http://127.0.0.1:3190';
 const FLOW_KEY_FILE = path.join(__dirname, '..', '..', 'src', 'flow-api.key');
@@ -47,7 +48,8 @@ function flowGet(pathAndQuery, timeout = 8000) {
     return new Promise((resolve) => {
         const key = flowKey();
         if (!key) return resolve(null);
-        const req = http.get(`${FLOW_API}${pathAndQuery}`, { headers: { 'x-flow-key': key }, timeout }, (res) => {
+        // x-flow-source: mirror keeps our own calls out of flow-api's "did cxbot call?" record.
+        const req = http.get(`${FLOW_API}${pathAndQuery}`, { headers: { 'x-flow-key': key, 'x-flow-source': 'mirror' }, timeout }, (res) => {
             let s = '';
             res.on('data', (d) => (s += d));
             res.on('end', () => {
@@ -74,6 +76,29 @@ async function fetchBills(phone10) {
 const STOCK_WITH_CO_RE = /^\s*stock[\s?!.,:-]*([a-z0-9]{1,4})\s*$/i;
 const COMPANY_DIR = path.join(__dirname, '..', '..', 'output', 'company');
 const isCompany = (co) => co.toUpperCase() !== 'MAIN' && fs.existsSync(path.join(COMPANY_DIR, co.toUpperCase() + '.txt'));
+
+// ── Dropped taps ──
+// cxbot silently ignores a button tap when the customer's flow session has
+// expired or they tap an older menu — no API call, no reply. After a tap (or a
+// typed bill number) we wait, ask flow-api whether cxbot called the matching
+// endpoint, and if not, send the answer ourselves. If cxbot did answer we do
+// nothing, so nobody gets it twice.
+const DROP_WAIT_MS = 15000;
+const TAP_FALLBACK = {
+    'Balance': { expect: '/balance', send: '/flow/balance?deliver=1' },
+    'Ledger FY 26-27': { expect: '/ledger', send: '/flow/ledger?fy=this&deliver=1' },
+    'Ledger FY 25-26': { expect: '/ledger', send: '/flow/ledger?fy=last&deliver=1' },
+    'Bill': { expect: '/bills', send: '/flow/bills?deliver=1' },
+};
+const BILL_NO_RE = /^\s*([a-z])\s*-?\s*0*(\d{1,6})\s*$/i; // "A-8645", "a 8645", "A8645"
+
+/** Wait, then: true if cxbot called `expectPath` for this phone since `since`. */
+async function cxbotHandled(phone10, expectPath, since) {
+    await new Promise((r) => setTimeout(r, DROP_WAIT_MS));
+    const r = await flowGet(`/flow/recent?phone=${phone10}&since=${since}`);
+    if (!r || r.status !== 200) return true; // can't tell → don't risk a double reply
+    return (r.json.calls || []).some((c) => c.path === expectPath);
+}
 
 function inboundText(p) {
     const m = p.messages || {};
@@ -125,17 +150,32 @@ async function onInbound(p, logWebhookEvent) {
         evt = { type: 'interactive', interactiveType: 'button', body: MAIN_MENU.body, interactiveBody: MAIN_MENU.body, interactiveButtons: MAIN_MENU.buttons };
     } else if (msg.kind === 'tap' && msg.value === 'Ledger & Bill') {
         evt = { type: 'interactive', interactiveType: 'button', body: SUB_MENU.body, interactiveBody: SUB_MENU.body, interactiveButtons: SUB_MENU.buttons };
-    } else if (msg.kind === 'tap' && msg.value === 'Bill') {
-        const bills = await fetchBills(phone10);
-        if (bills && bills.length) {
-            evt = {
-                type: 'interactive', interactiveType: 'list',
-                body: BILL_LIST_BODY, interactiveBody: BILL_LIST_BODY,
-                interactiveButtons: bills.map((b) => b.title),
-            };
+    } else if (msg.kind === 'tap' && TAP_FALLBACK[msg.value]) {
+        const fb = TAP_FALLBACK[msg.value];
+        const since = Date.now() - 5000; // cxbot may call flow-api before this webhook reaches us
+        if (await cxbotHandled(phone10, fb.expect, since)) {
+            if (msg.value !== 'Bill') return; // flow-api logged the real reply
+            // Mirror cxbot's bill list (cxbot sends it itself and never reports it).
+            const bills = await fetchBills(phone10);
+            evt = bills && bills.length
+                ? { type: 'interactive', interactiveType: 'list', body: BILL_LIST_BODY, interactiveBody: BILL_LIST_BODY, interactiveButtons: bills.map((b) => b.title) }
+                : { type: 'text', body: BILL_QUESTION };
         } else {
-            evt = { type: 'text', body: BILL_QUESTION };
+            const r = await flowGet(`${fb.send}&phone=${phone10}`, 90000);
+            console.log(`[FLOW MIRROR] ${phone10} tap "${msg.value}" dropped by cxbot → sent by server: ${r ? r.status : 'no response'}`);
+            return; // flow-api logs what it sent
         }
+    } else if (msg.kind === 'text' && BILL_NO_RE.test(msg.value)) {
+        // Typed bill number: answered by cxbot's "Question" node while in the flow,
+        // or by our bill-list fallback above. Only the customer's own bills.
+        const m = msg.value.match(BILL_NO_RE);
+        const billNo = `${m[1].toUpperCase()}-${m[2]}`;
+        const bills = await fetchBills(phone10);
+        if (!bills || !bills.some((b) => b.id === billNo)) return;
+        if (await cxbotHandled(phone10, '/bill', Date.now() - 5000)) return;
+        const r = await flowGet(`/flow/bill?phone=${phone10}&bill=${encodeURIComponent(billNo)}&deliver=1`, 90000);
+        console.log(`[FLOW MIRROR] ${phone10} bill "${msg.value}" not handled by cxbot → sent by server: ${r ? r.status : 'no response'}`);
+        return;
     }
     if (!evt) return;
 
