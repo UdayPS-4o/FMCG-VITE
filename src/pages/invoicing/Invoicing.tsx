@@ -95,6 +95,7 @@ const InvoicingContent: React.FC = () => {
     expandedIndex,
     setExpandedIndex,
     invoiceIdInfo,
+    invoiceIdError,
     focusNewItemIndex,
     setFocusNewItemIndex,
     setItems: contextSetItems,
@@ -1019,10 +1020,13 @@ const InvoicingContent: React.FC = () => {
     );
   }
 
-  if (error) {
+  // Without a fresh next-bill-number we'd offer a wrong (possibly already used) bill no.
+  // App orders carry their own bill number, so they can still proceed.
+  const blockingError = error || (!appOrderId ? invoiceIdError : null);
+  if (blockingError) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-        <div className="text-lg text-red-600 dark:text-red-400">{error}</div>
+        <div className="text-lg text-red-600 dark:text-red-400">{blockingError}</div>
       </div>
     );
   }

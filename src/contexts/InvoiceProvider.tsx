@@ -46,6 +46,7 @@ const InvoiceProvider: React.FC<InvoiceProviderProps> = ({
     nextInvoiceId: 1,
     nextSeries: {},
   });
+  const [invoiceIdError, setInvoiceIdError] = useState<string | null>(null);
   const dataFetched = useRef<boolean>(false);
   
   useEffect(() => {
@@ -64,7 +65,21 @@ const InvoiceProvider: React.FC<InvoiceProviderProps> = ({
           apiCache.fetchWithCache<any[]>(`${constants.baseURL}/api/dbf/godown.json`),
           apiCache.fetchWithCache<any[]>(`${constants.baseURL}/cmpl`),
           apiCache.fetchWithCache<any>(`${constants.baseURL}/json/balance`),
-          apiCache.fetchWithCache<any>(`${constants.baseURL}/slink/invoiceID`)
+          // Always fetch the next bill number fresh: a stale cached copy (used by
+          // fetchWithCache when the server errors) would re-offer an already used bill no.
+          fetch(`${constants.baseURL}/slink/invoiceID`, {
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+          }).then(async (res) => {
+            if (!res.ok) {
+              throw new Error(`Could not load the next bill number (server error ${res.status}). Please try again or contact admin.`);
+            }
+            return res.json();
+          }).catch((e) => {
+            console.error('Error fetching next invoice id:', e);
+            setInvoiceIdError(e instanceof Error ? e.message : 'Could not load the next bill number.');
+            return null;
+          })
         ]);
 
         // Mark data as fetched to avoid repeating expensive operations
@@ -237,6 +252,7 @@ const InvoiceProvider: React.FC<InvoiceProviderProps> = ({
         expandedIndex,
         setExpandedIndex,
         invoiceIdInfo,
+        invoiceIdError,
         focusNewItemIndex,
         setFocusNewItemIndex,
         setItems

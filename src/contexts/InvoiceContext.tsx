@@ -55,6 +55,7 @@ export interface InvoiceContextType {
     nextInvoiceId: number;
     nextSeries: Record<string, number>;
   };
+  invoiceIdError?: string | null;
   focusNewItemIndex?: number | null;
   setFocusNewItemIndex?: React.Dispatch<React.SetStateAction<number | null>>;
   setItems?: React.Dispatch<React.SetStateAction<ItemData[]>>;

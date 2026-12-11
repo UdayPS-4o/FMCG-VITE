@@ -601,7 +601,7 @@ async function getNextInvoiceId(req, res) {
     // Get the next invoice ID from invoicing.json
     const invoicingFilePath = path.join(__dirname, '..', 'db', 'invoicing.json');
     const invoicingData = await fs.readFile(invoicingFilePath, 'utf8').then(
-      (data) => JSON.parse(data),
+      (data) => { try { return JSON.parse(data); } catch (e) { throw new Error(`Corrupt JSON in ${invoicingFilePath}: ${e.message}`); } },
       (error) => {
         if (error.code !== 'ENOENT') throw error; // Ignore file not found errors
         return [];
@@ -610,7 +610,7 @@ async function getNextInvoiceId(req, res) {
 
     const approvedInvoicingFilePath = path.join(__dirname, '..', 'db', 'approved', 'invoicing.json');
     const approvedInvoicingData = await fs.readFile(approvedInvoicingFilePath, 'utf8').then(
-      (data) => JSON.parse(data),
+      (data) => { try { return JSON.parse(data); } catch (e) { throw new Error(`Corrupt JSON in ${approvedInvoicingFilePath}: ${e.message}`); } },
       (error) => {
         if (error.code !== 'ENOENT') throw error;
         return [];
