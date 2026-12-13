@@ -1,6 +1,7 @@
 const fs = require("fs").promises;
 const path = require("path");
 const {redirect, getDbfData, getCmplData, ensureDirectoryExistence, saveDataToJsonFile} = require("./utilities");
+const { readDbf } = require("../utils/dbfTable");
 
 
 process.on("unhandledRejection", (reason, promise) => {
@@ -19,23 +20,20 @@ process.on("uncaughtException", (err) => {
   const processData = async (dbData) => {
     let data = dbData;
   
-    // Find unique party codes
-    const uniquePartyCodes = [...new Set(data.map((item) => item.C_CODE))];
-  
+    // CR / DR totals per party code, in order of first appearance (one pass over the rows)
+    const totals = new Map();
+    data.forEach((item) => {
+      let t = totals.get(item.C_CODE);
+      if (!t) totals.set(item.C_CODE, (t = { cr: 0, dr: 0 }));
+      t.cr += item.CR;
+      t.dr += item.DR;
+    });
+
     // Array to store results
     const partyResults = [];
-  
+
     // Calculate results for each party code
-    uniquePartyCodes.forEach((partycode) => {
-      const partyData = data.filter((item) => item.C_CODE === partycode);
-      let cr = 0,
-        dr = 0;
-  
-      partyData.forEach((item) => {
-        cr += item.CR;
-        dr += item.DR;
-      });
-  
+    totals.forEach(({ cr, dr }, partycode) => {
       let result = cr - dr;
       if (result < 0) {
         result = Math.abs(result) + " DR";
@@ -84,7 +82,7 @@ process.on("uncaughtException", (err) => {
           // Ensure the db directory exists before writing
           await fs.mkdir(path.dirname(balanceJsonPath), { recursive: true });
 
-          const dbData = await getDbfData(dbfFilePath);
+          const dbData = await readDbf("CASH", { fields: ["C_CODE", "CR", "DR"] });
           let results = await processData(dbData);
           results.lastModifiedTime = currentModifiedTime;
           await fs.writeFile(
@@ -168,10 +166,9 @@ process.on("uncaughtException", (err) => {
     }
   }
   
-  setInterval(async () => {
-    convertDbfToJson();
-  }, 60 * 1000 );
-  convertDbfToJson();
+  // DBF -> JSON conversion is switched off: everything reads the DBF files directly
+  // (utils/dbfTable.js), so the data/json copies are no longer used or refreshed.
+  // convertDbfToJson() is kept only in case a one-off export is ever needed.
   
   async function checkFile(filePath) {
     try {
