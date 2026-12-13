@@ -873,7 +873,13 @@ const DatabaseTable = forwardRef<{ refreshData: () => Promise<void> }, DatabaseT
       !paginatedRows.every(row => selectedItems.includes(getRowId(row)));
   };
 
+  // Guards against double clicks: two overlapping /approve calls race on the
+  // approved JSON file and can corrupt it.
+  const approvingRef = useRef(false);
+  const [isApproving, setIsApproving] = useState(false);
+
   const handleApprove = async () => {
+    if (approvingRef.current) return;
 
     if (selectedItems.length === 0) {
       toast.error('No items selected');
@@ -887,6 +893,8 @@ const DatabaseTable = forwardRef<{ refreshData: () => Promise<void> }, DatabaseT
       return;
     }
 
+    approvingRef.current = true;
+    setIsApproving(true);
     try {
       // If onBeforeApprove is provided, call it for each item before approval
       if (onBeforeApprove) {
@@ -940,6 +948,9 @@ const DatabaseTable = forwardRef<{ refreshData: () => Promise<void> }, DatabaseT
     } catch (error) {
       console.error('Error approving items:', error);
       toast.error('An error occurred while approving items');
+    } finally {
+      approvingRef.current = false;
+      setIsApproving(false);
     }
   };
 
@@ -1473,14 +1484,14 @@ const tooltipTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(nul
               {user?.routeAccess.includes('Admin') && !hideApproveButton && (
                 <button
                   onClick={handleApprove}
-                  disabled={selectedItems.length === 0}
+                  disabled={selectedItems.length === 0 || isApproving}
                   className={`px-4 py-2 rounded-lg text-sm font-medium ${
-                    selectedItems.length === 0
+                    selectedItems.length === 0 || isApproving
                       ? 'bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-400 cursor-not-allowed'
                       : 'bg-green-500 text-white hover:bg-green-600 dark:bg-green-600 dark:hover:bg-green-700'
                   }`}
                 >
-                  Approve Selected
+                  {isApproving ? 'Approving...' : 'Approve Selected'}
                 </button>
               )}
             </div>

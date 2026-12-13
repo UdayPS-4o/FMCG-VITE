@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { getCmplData } = require('./utilities');
 const { saveDataToJsonFile, ensureDirectoryExistence } = require('./utilities');
+const { withFileLock, writeJsonAtomic, readJsonArray, DB_LOCK } = require('../utils/jsonFileStore');
 const baseURL = 'http://localhost:8000';
 const jwt = require('jsonwebtoken');
 
@@ -196,8 +197,12 @@ app.post('/signin', async (req, res) => {
 app.post('/approve', verifyToken, async (req, res) => {
   try {
     const { approved, endpoint } = req.body;
-    const data = await fs.readFile(path.resolve(__dirname, `../db/${endpoint}.json`));
-    const json = JSON.parse(data);
+    // One approve at a time: overlapping calls (double click) used to race on
+    // the approved file and corrupt it.
+    const approvedjson = await withFileLock(DB_LOCK, async () => {
+    const pendingPath = path.resolve(__dirname, `../db/${endpoint}.json`);
+    const approvedPath = path.resolve(__dirname, `../db/approved/${endpoint}.json`);
+    const json = await readJsonArray(pendingPath);
     const id =
       endpoint == 'account-master'
         ? 'subgroup'
@@ -236,44 +241,29 @@ app.post('/approve', verifyToken, async (req, res) => {
       }
     };
 
-    const approvedjson = json.filter((item) => matchApproved(item));
+    const picked = json.filter((item) => matchApproved(item));
+    if (picked.length === 0) return picked; // nothing to move (e.g. second click)
 
     // Delete the approved items from the original json
     const remainingjson = json.filter((item) => !matchApproved(item));
 
-    // Save the remaining items back to the original file
-    await fs.writeFile(
-      path.resolve(__dirname, `../db/${endpoint}.json`),
-      JSON.stringify(remainingjson, null, 2),
-    );
-    
-    // Read existing approved items (if any)
-    let existingApproved = [];
-    try {
-      await fs.mkdir(path.resolve(__dirname, '../db/approved'), { recursive: true });
-      const approvedData = await fs.readFile(
-        path.resolve(__dirname, `../db/approved/${endpoint}.json`),
-        { encoding: 'utf8' }
-      );
-      existingApproved = JSON.parse(approvedData);
-    } catch (err) {
-      // If the file doesn't exist or has invalid content, start with an empty array
-      existingApproved = [];
-    }
-    
-    // Combine existing approved items with newly approved items
-    const combinedApproved = [...existingApproved, ...approvedjson];
-    
-    // Save the combined approved items
-    await fs.writeFile(
-      path.resolve(__dirname, `../db/approved/${endpoint}.json`),
-      JSON.stringify(combinedApproved, null, 2),
-    );
-    
+    // Read existing approved items. A corrupt file throws instead of being
+    // treated as empty, which would silently wipe already-approved records.
+    await fs.mkdir(path.dirname(approvedPath), { recursive: true });
+    const existingApproved = await readJsonArray(approvedPath);
+
+    // Write approved first: if the second write fails the items exist in both
+    // files (visible, fixable) instead of in neither.
+    await writeJsonAtomic(approvedPath, [...existingApproved, ...picked]);
+    await writeJsonAtomic(pendingPath, remainingjson);
+    return picked;
+    });
+
     res.send(approvedjson);
   } catch (error) {
-    console.error(error);
-    res.send(error);
+    console.error('Approve failed:', error);
+    // Non-2xx so the UI reports the failure instead of "approved successfully".
+    res.status(500).json({ error: error.message || 'Approve failed' });
   }
 });
 

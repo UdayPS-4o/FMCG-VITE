@@ -3,6 +3,7 @@ const router = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
 const { checkOrGenerateInvoicePdf } = require('./get/pdf');
+const { withFileLock, writeJsonAtomic, DB_LOCK } = require('../utils/jsonFileStore');
 
 // Endpoint to approve items directly from push notifications
 router.get('/approve-from-notification', async (req, res) => {
@@ -30,6 +31,8 @@ router.get('/approve-from-notification', async (req, res) => {
   const approvedDbPath = path.join(approvedFolderPath, `${endpoint}.json`);
 
   try {
+    // Same lock as POST /approve so the two approve paths never interleave writes.
+    await withFileLock(DB_LOCK, async () => {
     // Ensure 'approved' directory exists
     await fs.mkdir(approvedFolderPath, { recursive: true });
 
@@ -93,8 +96,9 @@ router.get('/approve-from-notification', async (req, res) => {
     // Add to approved and write both files
     approvedData.push(itemToApprove);
 
-    await fs.writeFile(dbPath, JSON.stringify(dbData, null, 2));
-    await fs.writeFile(approvedDbPath, JSON.stringify(approvedData, null, 2));
+    // Approved first, atomically: a failure leaves the item in both files, never in neither.
+    await writeJsonAtomic(approvedDbPath, approvedData);
+    await writeJsonAtomic(dbPath, dbData);
     
     res.send(`
       <html>
@@ -115,6 +119,7 @@ router.get('/approve-from-notification', async (req, res) => {
         </body>
       </html>
     `);
+    });
 
   } catch (error) {
     console.error('Error during approval:', error);
