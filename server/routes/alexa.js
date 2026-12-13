@@ -63,12 +63,12 @@ let pageStatus = null;
 const pageOpen = () => !!pageStatus && Date.now() - pageStatus.at < PAGE_ALIVE_MS;
 
 // ─── Party / salesman lookup (CMPL) ───────────────────────────────────────────
+const { readDbf } = require('../utils/dbfTable');
 let cmplCache = { at: 0, parties: [], salesmen: [] };
 
 const loadCmpl = async () => {
   if (Date.now() - cmplCache.at < 5 * 60 * 1000 && cmplCache.parties.length) return cmplCache;
-  const file = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json');
-  const rows = JSON.parse(await fs.readFile(file, 'utf8'));
+  const rows = await readDbf('CMPL');
   const usable = rows.filter(r => r && r.C_CODE && r.C_NAME && !r.C_CODE.endsWith('000') && !r.C_NAME.includes('OPENING'));
   cmplCache = {
     at: Date.now(),

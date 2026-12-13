@@ -155,14 +155,7 @@ router.post('/import', async (req, res) => {
       } finally {
         try { await pmplDbf.close(); } catch { /* ignore */ }
       }
-      // keep the PMPL json cache (used by /api/dbf/PMPL.json) in step
-      const pmplJsonPath = path.join(dataDir(), 'json', 'PMPL.json');
-      try {
-        const cache = JSON.parse(await fs.readFile(pmplJsonPath, 'utf8'));
-        await fs.writeFile(pmplJsonPath, JSON.stringify(cache.concat(newItems), null, 2));
-      } catch (e) {
-        console.warn('PMPL.json cache not updated:', e.message);
-      }
+      // /api/dbf/PMPL.json reads PMPL.DBF directly, so there is no JSON copy to update.
     }
 
     // 2. Save purchases to the pending store (approve them from Database > Purchases)

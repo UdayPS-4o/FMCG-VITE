@@ -1,6 +1,7 @@
 const fs = require("fs").promises;
 const path = require("path");
 const { DbfORM } = require("../dbf-orm");
+const { readDbf } = require("../utils/dbfTable");
 const crypto = require('crypto');
 require('dotenv').config();
 
@@ -79,10 +80,9 @@ const getCmplData = async (req, res) => {
   // console.log(dbfFilePath);
   try {
     // console.log("-----------------------------------------------------")
-    let jsonData = await fs.readFile(path.resolve(process.env.DBF_FOLDER_PATH, "data/json", "CMPL.json"), 'utf8');
-    // console.log(path.resolve(process.env.DBF_FOLDER_PATH, "data/json", "CMPL.json"));
-    
-    jsonData = JSON.parse(jsonData);
+    let jsonData = await readDbf('CMPL', {
+      fields: ['M_GROUP', 'M_NAME', 'C_CODE', 'C_NAME', 'GST_TAX', 'VAT_TAX', 'CESS_TAX', 'TAXTYPE', 'OTHER_TAX', 'GSTNO']
+    });
     jsonData = jsonData.map((entry) => {
       const obj = {
         M_GROUP: entry.M_GROUP,
@@ -142,11 +142,7 @@ const getCmplData = async (req, res) => {
   }
 };
 
-const getCMPLData = async () => {
-  const dbfFilePath = path.join(process.env.DBF_FOLDER_PATH, "data", "json", "CMPL.json");
-  const data = await fs.readFile(dbfFilePath, "utf8");
-  return JSON.parse(data);
-}
+const getCMPLData = () => readDbf('CMPL');
 
 const getPartyByCode = async (code) => {
   const cmplData = await getCMPLData();
@@ -187,18 +183,10 @@ const saveDataToJsonFile = async (filePath, data) => {
   await fs.writeFile(filePath, JSON.stringify(existingData, null, 4));
 };
 
-async function getSTOCKFILE(vvv) {
-  return await fs
-    .readFile(
-      path.join(
-        process.env.DBF_FOLDER_PATH,
-        'data',
-        'json',
-        vvv.replace('.dbf', '.json').replace('.DBF', '.json'),
-      ),
-      'utf8',
-    )
-    .then((data) => JSON.parse(data));
+// Rows of a DBF table, read directly ('billdtl.json', 'PMPL.DBF' and 'pmpl' all work).
+// opts: { fields, where, filter } — see utils/dbfTable.js
+async function getSTOCKFILE(vvv, opts) {
+  return readDbf(vvv, opts);
 }
 
 module.exports = {redirect, getDbfData, getCmplData, getPartyByCode, ensureDirectoryExistence, saveDataToJsonFile, generateHash, getSTOCKFILE};

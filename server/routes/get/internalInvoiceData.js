@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf } = require('../../utils/dbfTable');
 // Assuming utilities.js is in the same parent directory or adjust path
 // const { getDbfData } = require('../utilities'); // If getDbfData is needed by copied functions
 
@@ -9,10 +10,8 @@ const path = require('path');
 
 // Helper function to get PMPL data (copied from slink.js)
 const getPMPLData = async () => {
-  const jsonPmplPath = path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
   try {
-    const pmplJsonData = await fs.readFile(jsonPmplPath, 'utf8');
-        let jsonData = JSON.parse(pmplJsonData);
+        let jsonData = await readDbf('PMPL');
         return jsonData.map(entry => ({ CODE: entry.CODE, PRODUCT: entry.PRODUCT, PACK: entry.PACK, MRP1: entry.MRP1, GST: entry.GST, UNIT_1: entry.UNIT_1, UNIT_2: entry.UNIT_2, MULT_F: entry.MULT_F, H_CODE: entry.H_CODE }));
   } catch (error) {
     console.error('[InternalInvoiceData] Error reading PMPL.json:', error);
@@ -22,10 +21,8 @@ const getPMPLData = async () => {
 
 // Helper function to get complete CMPL data (copied and adapted from slink.js)
 const completeCmplData = async (C_CODE) => {
-  const dbfFilePath = path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json');
   try {
-    const cmplData = await fs.readFile(dbfFilePath, 'utf8');
-    let jsonData = JSON.parse(cmplData);
+    let jsonData = await readDbf('CMPL', { where: { C_CODE } });
     let cmpld = jsonData.find((item) => item.C_CODE === C_CODE);
     return cmpld;
   } catch (error) {

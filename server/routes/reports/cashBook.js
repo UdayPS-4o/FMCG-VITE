@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf } = require('../../utils/dbfTable');
 require('dotenv').config();
 
 // Function to parse date strings (YYYY-MM-DD)
@@ -99,17 +100,12 @@ router.get('/cash-book', async (req, res) => {
     endDate.setHours(23, 59, 59, 999); // Include the entire end date
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
 
     let cashData = [];
     let cmplData = [];
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
-        // Log the first 5 items for debugging
-        console.log('First 5 cash data items from CASH.json:', cashData.slice(0, 5).map(i => i.DATE));
+      cashData = await readDbf('CASH', { where: { DATE: (v) => { const d = parseItemDate(v); return !!d && d >= startDate && d <= endDate; } } });
 
     } catch (error) {
       console.error('Error reading or parsing CASH.json:', error);
@@ -117,8 +113,7 @@ router.get('/cash-book', async (req, res) => {
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading or parsing CMPL.json:', error);
       // Continue without party data if CMPL.json is not available
@@ -221,14 +216,10 @@ router.get('/cash-book', async (req, res) => {
 // GET /api/reports/salesmen
 router.get('/salesmen', async (req, res) => {
   try {
-    const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-
     let cashData = [];
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { fields: ['BR_CODE'] });
     } catch (error) {
       console.error('Error reading or parsing CASH.json:', error);
       return res.status(500).json({ message: 'Error loading cash data.' });

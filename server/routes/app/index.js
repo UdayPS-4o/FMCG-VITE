@@ -27,6 +27,7 @@ const { transliterate } = require('transliteration');
 const jwt = require('jsonwebtoken');
 const { getDbfData, ensureDirectoryExistence } = require('../utilities');
 const appDb = require('../../db/app/appDb');
+const { readDbf, dbfPath } = require('../../utils/dbfTable');
 
 const BCRYPT_ROUNDS = 10;
 const TEMP_PASSWORD = '1234';
@@ -79,10 +80,8 @@ appDb.initDb().then(() => {
  * Returns an array of party objects.
  */
 const getCmplParties = async () => {
-    const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json');
     try {
-        const data = await fs.readFile(jsonPath, 'utf8');
-        return JSON.parse(data);
+        return await readDbf('CMPL');
     } catch (e) {
         console.error('[app] Failed to load CMPL.json, falling back to DBF');
         const dbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'CMPL.DBF');
@@ -641,12 +640,9 @@ router.get('/ledger', requireAppAuth, async (req, res) => {
         const partyCode = req.appPartyCode;
 
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-        const cashPath = require('path').join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-
         let cashData = [];
         try {
-            const cashFileContents = await require('fs').promises.readFile(cashPath, 'utf-8');
-            cashData = JSON.parse(cashFileContents);
+            cashData = await readDbf('CASH', { where: { C_CODE: partyCode } });
         } catch (error) {
             console.error('Error reading CASH.json:', error);
             return res.status(500).json({ message: 'Error loading ledger data.' });
@@ -694,10 +690,10 @@ let _lastFileMtimes = {};
 const MIN_CHECK_INTERVAL = 60 * 1000; // check file changes at most once per minute
 
 const _sourceFiles = () => [
-    path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'billdtl.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'purdtl.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'transfer.json'),
+    dbfPath('PMPL'),
+    dbfPath('BILLDTL'),
+    dbfPath('PURDTL'),
+    dbfPath('TRANSFER'),
     path.join(__dirname, '../../db/godown.json'),
 ];
 
@@ -743,11 +739,9 @@ async function getEnrichedProducts() {
 
     console.log(`[app/products] Source files changed, rebuilding cache...`);
 
-    const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
     let jsonData;
     try {
-        const data = await fs.readFile(jsonPath, 'utf8');
-        jsonData = JSON.parse(data);
+        jsonData = await readDbf('PMPL');
     } catch (e) {
         const dbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'PMPL.DBF');
         jsonData = await getDbfData(dbfPath);
@@ -850,9 +844,7 @@ router.get('/products', async (req, res) => {
             // The cached enriched products only contain in-stock items, so we read PMPL directly.
             let pmplAll = [];
             try {
-                const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
-                const raw = await fs.readFile(jsonPath, 'utf8');
-                pmplAll = JSON.parse(raw);
+                pmplAll = await readDbf('PMPL');
             } catch (e) {
                 // fallback to cached in-stock products
                 pmplAll = cachedProducts;
@@ -1152,16 +1144,10 @@ router.get('/products', async (req, res) => {
                         const partyCode = String(session.party_code).trim().toUpperCase();
 
                         // Read billdtl.json to get recent purchase product codes
-                        const billdtlPath = path.join(process.env.DBF_FOLDER_PATH, 'data/json/billdtl.json');
-                        const billPath = path.join(process.env.DBF_FOLDER_PATH, 'data/json/bill.json');
-
-                        const [billdtlRaw, billRaw] = await Promise.all([
-                            fs.readFile(billdtlPath, 'utf8').catch(() => '[]'),
-                            fs.readFile(billPath, 'utf8').catch(() => '[]'),
+                        const [billdtl, bills] = await Promise.all([
+                            readDbf('BILLDTL', { fields: ['SERIES', 'BILL', 'CODE', 'IT_CODE'] }).catch(() => []),
+                            readDbf('BILL', { where: { C_CODE: (v) => String(v || '').trim().toUpperCase() === partyCode } }).catch(() => []),
                         ]);
-
-                        const billdtl = JSON.parse(billdtlRaw);
-                        const bills = JSON.parse(billRaw);
 
                         // Get the last 5 bills for this party, sorted newest first
                         const userBills = bills
@@ -1436,11 +1422,10 @@ router.get('/past-invoices', requireAppAuth, async (req, res) => {
         }
 
         // Load bill.json (invoice headers)
-        const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'bill.json');
         let bills = [];
         try {
-            const data = await fs.readFile(billPath, 'utf8');
-            bills = JSON.parse(data);
+            const wantCode = String(req.appPartyCode).trim().toUpperCase();
+            bills = await readDbf('BILL', { where: { C_CODE: (v) => String(v || '').trim().toUpperCase() === wantCode } });
         } catch (e) {
             console.error('[app/past-invoices] Error reading bill.json:', e.message);
             // Fallback or empty if not found
@@ -1538,7 +1523,7 @@ router.post('/orders', requireAppAuth, async (req, res) => {
         } catch (e) { }
 
         try {
-            const billdtlData = await fs.readFile(path.join(process.env.DBF_FOLDER_PATH, 'data/json/billdtl.json'), 'utf8').then(JSON.parse);
+            const billdtlData = await readDbf('BILLDTL', { fields: ['SERIES', 'BILL'] });
             checkMax(billdtlData, e => e.SERIES, e => e.BILL);
         } catch (e) { }
 
@@ -1724,8 +1709,7 @@ async function loadBilledAmounts() {
     const amounts = new Map();
     const key = (series, bill) => `${String(series || '').trim().toUpperCase()}-${parseInt(bill, 10)}`;
     try {
-        const raw = await fs.readFile(path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'bill.json'), 'utf8');
-        for (const b of JSON.parse(raw)) {
+        for (const b of await readDbf('BILL', { fields: ['SERIES', 'BILL', 'N_B_AMT', 'ORG_AMT'] })) {
             const amt = Number(b && (b.N_B_AMT || b.ORG_AMT));
             if (b && amt > 0) amounts.set(key(b.SERIES, b.BILL), Math.round(amt));
         }
@@ -2062,11 +2046,9 @@ router.get('/admin/brands', async (req, res) => {
         ]);
 
         // 1. Get all products to count correctly
-        const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
         let jsonData;
         try {
-            const data = await fs.readFile(jsonPath, 'utf8');
-            jsonData = JSON.parse(data);
+            jsonData = await readDbf('PMPL');
         } catch (e) {
             const dbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'PMPL.DBF');
             jsonData = await getDbfData(dbfPath);
@@ -2243,16 +2225,15 @@ let _imageMapCache = null; // { map, builtAt, pmplMtime }
 const invalidateImageMap = () => { _imageMapCache = null; };
 
 async function buildProductImageMap() {
-    const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
     let pmplMtime = 0;
-    try { pmplMtime = (await fs.stat(jsonPath)).mtimeMs; } catch (e) { /* DBF fallback below */ }
+    try { pmplMtime = (await fs.stat(dbfPath('PMPL'))).mtimeMs; } catch (e) { /* DBF fallback below */ }
     if (_imageMapCache && _imageMapCache.pmplMtime === pmplMtime && Date.now() - _imageMapCache.builtAt < IMAGE_MAP_TTL) {
         return _imageMapCache;
     }
 
     let products;
     try {
-        products = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
+        products = await readDbf('PMPL');
     } catch (e) {
         products = await getDbfData(path.join(process.env.DBF_FOLDER_PATH, 'data', 'PMPL.DBF'));
     }
@@ -2304,11 +2285,9 @@ router.get('/product-images', async (req, res) => {
  */
 router.get('/admin/products', async (req, res) => {
     try {
-        const jsonPath = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'PMPL.json');
         let jsonData;
         try {
-            const data = await fs.readFile(jsonPath, 'utf8');
-            jsonData = JSON.parse(data);
+            jsonData = await readDbf('PMPL');
         } catch (e) {
             const dbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'PMPL.DBF');
             jsonData = await getDbfData(dbfPath);

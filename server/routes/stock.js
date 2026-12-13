@@ -4,7 +4,12 @@ const fs = require('fs').promises;
 const path = require('path');
 const moment = require('moment');
 const { getSTOCKFILE } = require('./utilities');
+const { dbfPath } = require('../utils/dbfTable');
 require('dotenv').config();
+
+// Stock movements only need these fields; reading just them keeps the big
+// BILLDTL / PURDTL tables fast and small in memory.
+const MOVE = { fields: ['DATE', 'SERIES', 'CODE', 'QTY', 'FREE', 'MULT_F', 'UNIT', 'UNIT_NO', 'GDN_CODE', 'TRF_TO', 'BILL_BB'] };
 
 function formatDateToDDMMYYYY(date) {
   const d = new Date(date);
@@ -25,10 +30,11 @@ let lastFileModTimes = {}; // Store last modification times of files
 
 async function getFileModificationTimes() {
   const files = [
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'billdtl.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'purdtl.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'transfer.json'),
-    path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'pmpl.json'),
+    dbfPath('BILLDTL'),
+    dbfPath('PURDTL'),
+    dbfPath('TRANSFER'),
+    dbfPath('PMPL'),
+    dbfPath('GODOWN'),
     path.join(__dirname, '..', 'db', 'godown.json')
   ];
 
@@ -57,9 +63,9 @@ async function haveFilesChanged(newModTimes) {
 }
 
 async function calculateCurrentStock() {
-  const salesData = await getSTOCKFILE('billdtl.json');
-  const purchaseData = await getSTOCKFILE('purdtl.json');
-  const transferData = await getSTOCKFILE('transfer.json');
+  const salesData = await getSTOCKFILE('billdtl.json', MOVE);
+  const purchaseData = await getSTOCKFILE('purdtl.json', MOVE);
+  const transferData = await getSTOCKFILE('transfer.json', MOVE);
   const pmplData = await getSTOCKFILE('pmpl.json');
   const godownData = await getSTOCKFILE('godown.json');
 
@@ -133,9 +139,9 @@ async function calculateCurrentStock() {
 }
 
 async function calculateStockAsOf(targetDateStr) {
-  const salesData = await getSTOCKFILE('billdtl.json');
-  const purchaseData = await getSTOCKFILE('purdtl.json');
-  const transferData = await getSTOCKFILE('transfer.json');
+  const salesData = await getSTOCKFILE('billdtl.json', MOVE);
+  const purchaseData = await getSTOCKFILE('purdtl.json', MOVE);
+  const transferData = await getSTOCKFILE('transfer.json', MOVE);
   const stock = {};
   const target = moment(targetDateStr, ['DD-MM-YYYY', 'YYYY-MM-DD'], true);
   if (!target.isValid()) {
@@ -253,9 +259,9 @@ function formatDateLocal(dateInput) {
 }
 
 async function stockAsOfItem(dateStr, itemCode, godownCode) {
-  const billDtl = await getSTOCKFILE('billdtl.json');
-  const purDtl = await getSTOCKFILE('purdtl.json');
-  const transfer = await getSTOCKFILE('transfer.json');
+  const billDtl = await getSTOCKFILE('billdtl.json', MOVE);
+  const purDtl = await getSTOCKFILE('purdtl.json', MOVE);
+  const transfer = await getSTOCKFILE('transfer.json', MOVE);
   const startDate = moment(dateStr, ['DD-MM-YYYY', 'YYYY-MM-DD'], true);
   if (!startDate.isValid()) throw new Error('Invalid date');
   const asOfStr = formatDateLocal(dateStr);
@@ -422,7 +428,7 @@ router.get('/api/generate-initial-stock-csvs', async (req, res) => {
 });
 
 async function calculateItemWiseSales(billKeys, gdnCode) {
-  const billdtlData = await getSTOCKFILE('billdtl.json');
+  const billdtlData = await getSTOCKFILE('billdtl.json', MOVE);
   const salesByCode = {};
 
   const relevantSales = billdtlData.filter(d => d.GDN_CODE === gdnCode && billKeys.includes(d.BILL_BB));
@@ -438,7 +444,7 @@ async function calculateItemWiseSales(billKeys, gdnCode) {
 }
 
 async function calculateItemWisePurchases(dateStr, gdnCode) {
-  const purdtlData = await getSTOCKFILE('purdtl.json');
+  const purdtlData = await getSTOCKFILE('purdtl.json', MOVE);
   const purchasesByCode = {};
 
   const relevantPurchases = purdtlData.filter(p => p.GDN_CODE === gdnCode && p.DATE && formatDateToDDMMYYYY(new Date(p.DATE)) === dateStr);

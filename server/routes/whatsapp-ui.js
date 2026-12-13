@@ -27,6 +27,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
+const { readDbfSync, dbfPath: dbfTablePath } = require('../utils/dbfTable');
 const os = require('os');
 const axios = require('axios');
 
@@ -53,10 +54,9 @@ function getPartyIndex() {
   const now = Date.now();
   if (_partyIndex && now - _partyMasterTs < PARTY_MASTER_TTL) return _partyIndex;
   try {
-    const dbfPath = process.env.DBF_FOLDER_PATH;
-    const cmplPath = dbfPath ? path.join(dbfPath, 'data', 'json', 'CMPL.json') : null;
+    const cmplPath = process.env.DBF_FOLDER_PATH ? dbfTablePath('CMPL') : null;
     _partyMaster = cmplPath && fs.existsSync(cmplPath)
-      ? JSON.parse(fs.readFileSync(cmplPath, 'utf8'))
+      ? readDbfSync('CMPL')
       : [];
   } catch (e) {
     console.error('[WA-UI] CMPL.json load error:', e.message);

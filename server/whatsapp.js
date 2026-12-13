@@ -76,9 +76,7 @@ async function handleWhatsAppCatalogueOrder(recipientPhone, contactName, msgMeta
     // ── Look up party in CMPL ──────────────────────────────────────────────
     let party = null;
     try {
-      const cmplPath = path.join(process.env.DBF_FOLDER_PATH || '', 'data/json/CMPL.json');
-      const raw = fs.readFileSync(cmplPath, 'utf8');
-      const parties = JSON.parse(raw);
+      const parties = require('./utils/dbfTable').readDbfSync('CMPL');
       const normalize = (s) => String(s || '').replace(/\D/g, '').slice(-10);
       party = parties.find(p =>
         normalize(p.C_MOBILE) === phone10 ||
@@ -1144,9 +1142,9 @@ function getProductName(code) {
   if (!cachedPmpl || now - pmplLoadTime > 300000) {
     try {
       const dbfFolder = process.env.DBF_FOLDER_PATH || require('path').join(__dirname, '../d01-2324');
-      const pmplPath = require('path').join(dbfFolder, 'data/json/PMPL.json');
-      if (require('fs').existsSync(pmplPath)) {
-        cachedPmpl = JSON.parse(require('fs').readFileSync(pmplPath, 'utf8'));
+      const dbfTable = require('./utils/dbfTable');
+      if (require('fs').existsSync(dbfTable.dbfPath('PMPL', dbfFolder))) {
+        cachedPmpl = dbfTable.readDbfSync('PMPL', { folder: dbfFolder });
         pmplLoadTime = now;
       }
     } catch (e) {

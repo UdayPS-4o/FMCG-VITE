@@ -15,6 +15,7 @@
 const fs = require('fs').promises;
 const path = require('path');
 const appDb = require('../../db/app/appDb');
+const { readDbfSafe } = require('../../utils/dbfTable');
 
 const MESSAGES_PATH = path.join(__dirname, '../../db/messages.json');
 const UPDATES_PATH = path.join(__dirname, '../../db/account-master-updates.json');
@@ -71,7 +72,7 @@ async function listFinancialYears() {
 
 /** Ledger rows of one party from a year folder, oldest first. */
 async function readPartyLedger(dir, partyCode) {
-    const cash = await readJson(path.join(dir, 'data', 'json', 'CASH.json'), []);
+    const cash = await readDbfSafe('CASH', [], { folder: dir, where: { C_CODE: partyCode } });
     return cash
         .filter((r) => r && r.C_CODE === partyCode && r.DATE)
         .map((r) => {
@@ -106,7 +107,7 @@ async function computeOutstanding(partyCode, party) {
     const rows = await readPartyLedger(dir, partyCode);
     let credit = rows.reduce((sum, r) => sum + r.cr, 0);
 
-    const bills = await readJson(path.join(dir, 'data', 'json', 'bill.json'), []);
+    const bills = await readDbfSafe('BILL', [], { where: { C_CODE: partyCode } });
     const dueDaysOf = {};
     bills.forEach((b) => {
         if (b && b.C_CODE === partyCode) dueDaysOf[`${str(b.SERIES)}-${Number(b.BILL)}`] = Number(b.DUE_DAYS) || 0;

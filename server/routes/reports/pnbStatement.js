@@ -7,6 +7,7 @@ const axios = require('axios');
 const Papa = require('papaparse');
 const moment = require('moment');
 const { DBFFile } = require('../../dbf-orm/dbffile');
+const { readDbf, readDbfSafe } = require('../../utils/dbfTable');
 const puppeteer = require('puppeteer');
 const Tesseract = require('tesseract.js');
 require('dotenv').config();
@@ -355,8 +356,7 @@ async function sendBankReceiptConfirmations(receipts) {
 
     let cmplData = [];
     try {
-        const cmplPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-        cmplData = JSON.parse(await fs.readFile(cmplPath, 'utf8'));
+        cmplData = await readDbf('CMPL');
     } catch (e) {
         console.error('[Bank Receipt Notify] Could not read CMPL.json, skipping confirmations:', e.message);
         receipts.forEach(r => setNotify(r.txnNo, { whatsapp: 'failed', sms: 'failed', error: 'Party list unavailable' }));
@@ -473,11 +473,10 @@ async function loadStatementDayEnds() {
     return dayEnds;
 }
 
-const jsonDir = () => path.join(process.env.DBF_FOLDER_PATH, 'data', 'json');
 
 async function readJsonSafe(file, fallback = []) {
     try {
-        return JSON.parse(await fs.readFile(path.join(jsonDir(), file), 'utf8'));
+        return await readDbf(file);
     } catch (e) {
         console.warn(`[PNB] Could not read ${file}: ${e.message}`);
         return fallback;

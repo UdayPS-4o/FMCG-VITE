@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf } = require('../../utils/dbfTable');
 require('dotenv').config();
 
 // Function to parse date strings (YYYY-MM-DD)
@@ -33,23 +34,19 @@ router.get('/party-ledger', async (req, res) => {
     endDate.setHours(23, 59, 59, 999); // Include the entire end date
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
 
     let cashData = [];
     let cmplData = [];
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { where: { C_CODE: partyCode } });
     } catch (error) {
       console.error('Error reading or parsing CASH.json:', error);
       return res.status(500).json({ message: 'Error loading cash data.' });
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading or parsing CMPL.json:', error);
       return res.status(500).json({ message: 'Error loading party data.' });
@@ -167,33 +164,27 @@ router.get('/balance-slip-batch', async (req, res) => {
     }
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
 
     let billData = [];
     let cmplData = [];
     let cashData = [];
 
     try {
-      const billFileContents = await fs.readFile(billPath, 'utf-8');
-      billData = JSON.parse(billFileContents);
+      billData = await readDbf('BILL', { where: { C_CODE: partyCodeArray } });
     } catch (error) {
       console.error('Error reading or parsing BILL.json:', error);
       return res.status(500).json({ message: 'Error loading bill data.' });
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading or parsing CMPL.json:', error);
       return res.status(500).json({ message: 'Error loading party data.' });
     }
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { where: { C_CODE: partyCodeArray } });
     } catch (error) {
       console.error('Error reading or parsing CASH.json:', error);
       return res.status(500).json({ message: 'Error loading cash data.' });
@@ -248,33 +239,27 @@ router.get('/balance-slip', async (req, res) => {
     }
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
 
     let billData = [];
     let cmplData = [];
     let cashData = [];
 
     try {
-      const billFileContents = await fs.readFile(billPath, 'utf-8');
-      billData = JSON.parse(billFileContents);
+      billData = await readDbf('BILL', { where: { C_CODE: partyCode } });
     } catch (error) {
       console.error('Error reading or parsing BILL.json:', error);
       return res.status(500).json({ message: 'Error loading bill data.' });
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading or parsing CMPL.json:', error);
       return res.status(500).json({ message: 'Error loading party data.' });
     }
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { where: { C_CODE: partyCode } });
     } catch (error) {
       console.error('Error reading or parsing CASH.json:', error);
       return res.status(500).json({ message: 'Error loading cash data.' });

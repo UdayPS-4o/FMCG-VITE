@@ -368,7 +368,8 @@ async function matchGstr1(data, periods) {
   return { data, notes };
 }
 
-// ---------------------------------------------------------------- CASH.json (system purchase side)
+// ---------------------------------------------------------------- CASH.DBF (system purchase side)
+const { readDbf } = require('./dbfTable');
 const cashCache = new Map(); // file -> { mtime, bills }
 
 const fyFolderOf = (per) => {
@@ -383,10 +384,10 @@ async function findCashJson(per) {
   if (!base) return null;
   const parent = path.dirname(path.resolve(base));
   const cands = [
-    path.join(parent, fyFolderOf(per), 'data', 'json', 'CASH.json'),
-    path.join(parent, fyFolderOf(per).toLowerCase(), 'data', 'json', 'CASH.json'),
+    path.join(parent, fyFolderOf(per), 'data', 'CASH.DBF'),
+    path.join(parent, fyFolderOf(per).toLowerCase(), 'data', 'CASH.DBF'),
   ];
-  if (path.basename(base).toLowerCase() === fyFolderOf(per).toLowerCase()) cands.unshift(path.join(base, 'data', 'json', 'CASH.json'));
+  if (path.basename(base).toLowerCase() === fyFolderOf(per).toLowerCase()) cands.unshift(path.join(base, 'data', 'CASH.DBF'));
   for (const c of cands) { try { await fs.access(c); return c; } catch { /* next */ } }
   return null;
 }
@@ -403,6 +404,11 @@ const pOf = (d) => (d ? `${String(d.getUTCMonth() + 1).padStart(2, '0')}${d.getU
 // Read until the file is stable (same size / mtime before and after) and parses; retry a few times otherwise.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function readJsonStable(file, { retries = 5, waitMs = 2000 } = {}) {
+  // A .DBF path (from findCashJson etc.) is read directly: <folder>/data/<NAME>.DBF
+  if (/\.dbf$/i.test(file)) {
+    const mtime = (await fs.stat(file)).mtimeMs;
+    return { data: await readDbf(path.basename(file), { folder: path.dirname(path.dirname(file)) }), mtime };
+  }
   let lastErr = null;
   for (let i = 0; i <= retries; i++) {
     try {
@@ -461,7 +467,7 @@ const INV_IN_REMARK = /(?:INV(?:OICE)?|BILL)\s*(?:NO\.?)?\s*[#:.]\s*([A-Z0-9][A-
 
 // party master next to the CASH export: account code -> { gstin, name } (journals often leave AC_GST empty)
 async function partyGstins(cashFile) {
-  const cmplFile = path.join(path.dirname(cashFile), 'CMPL.json');
+  const cmplFile = path.join(path.dirname(cashFile), /\.dbf$/i.test(cashFile) ? 'CMPL.DBF' : 'CMPL.json');
   let mtime = 0;
   try { mtime = (await fs.stat(cmplFile)).mtimeMs; } catch { return { mtime: 0, map: {} }; }
   const map = {};
@@ -563,10 +569,10 @@ async function matchGstr2b(data, periods) {
   const files = new Set();
   for (const per of periods) {
     const f = await findCashJson(per);
-    if (f) files.add(f); else notes.push(`CASH.json for FY folder ${fyFolderOf(per)} not found (period ${per}).`);
+    if (f) files.add(f); else notes.push(`CASH.DBF for FY folder ${fyFolderOf(per)} not found (period ${per}).`);
   }
   for (const f of files) (await loadCashBills(f)).forEach((v, k) => { if (!bills.has(k)) bills.set(k, v); });
-  if (!bills.size) { notes.push('No system data (CASH.json) available - nothing matched.'); return { data, notes }; }
+  if (!bills.size) { notes.push('No system data (CASH.DBF) available - nothing matched.'); return { data, notes }; }
 
   const evaluate = (row, pairs, reasons = '') => {
     for (const [label, p, sv] of pairs) if (Math.abs(p - sv) > MISMATCH_TOL) reasons += `${label} mis: P=${fmt(p)} S=${fmt(sv)} | `;

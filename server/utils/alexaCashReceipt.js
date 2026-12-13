@@ -10,6 +10,7 @@
  */
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf } = require('./dbfTable');
 const jwt = require('jsonwebtoken');
 const puppeteer = require('puppeteer');
 const { print: printPdf, getDefaultPrinter } = require('pdf-to-printer');
@@ -25,6 +26,16 @@ const RECEIPTS_FILE = path.join(DB_DIR, 'cash-receipts.json');
 const APPROVED_FILE = path.join(DB_DIR, 'approved', 'cash-receipts.json');
 const PDF_DIR = path.join(DB_DIR, 'pdfs', 'alexa');
 
+// A DBF table, or `fallback` when it does not exist (like readJson below).
+const readTable = async (name, fallback, opts) => {
+  try {
+    return await readDbf(name, opts);
+  } catch (err) {
+    if (err.code === 'ENOENT') return fallback;
+    throw err;
+  }
+};
+
 const readJson = async (file, fallback) => {
   try {
     return JSON.parse(await fs.readFile(file, 'utf8'));
@@ -38,7 +49,7 @@ const readJson = async (file, fallback) => {
 const nextReceiptNo = async (series) => {
   const s = series.toUpperCase();
   let max = 0;
-  const cash = await readJson(path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CASH.json'), []);
+  const cash = await readTable('CASH', [], { fields: ['VR', 'SERIES', 'R_NO'] });
   for (const e of cash) {
     if (e && !e._deleted && String(e.VR || '').startsWith('CR') && String(e.SERIES || '').toUpperCase() === s) {
       const n = Number(e.R_NO);
@@ -87,7 +98,7 @@ const saveReceipt = (input) => {
   const run = saving.then(async () => {
     const series = (input.series || DEFAULT_SERIES).toUpperCase();
     const smCode = input.sm?.code || DEFAULT_SM;
-    const cmpl = await readJson(path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json'), []);
+    const cmpl = await readTable('CMPL', []);
     const smRow = cmpl.find(r => r.C_CODE === smCode);
     const smName = input.sm?.name || (smRow ? smRow.C_NAME.trim() : '');
 

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf } = require('../utils/dbfTable');
 require('dotenv').config();
 
 // Helper function to format date to DD/MM/YYYY
@@ -35,8 +36,6 @@ router.get('/todays-sales', async (req, res) => {
     const { userSubgroups } = req.query;
     
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const billdtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
     const localInvoicingPath = path.join(__dirname, '..', 'db', 'invoicing.json');
 
     let billdtlData = [];
@@ -44,16 +43,14 @@ router.get('/todays-sales', async (req, res) => {
     let localInvoicingData = [];
 
     try {
-      const billdtlFileContents = await fs.readFile(billdtlPath, 'utf-8');
-      billdtlData = JSON.parse(billdtlFileContents);
+      billdtlData = await readDbf('BILLDTL', { where: { DATE: (v) => !!v && isToday(v) } });
     } catch (error) {
       console.error('Error reading BILLDTL.json:', error);
       // Don't return error, continue with local data
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading CMPL.json:', error);
     }
@@ -154,8 +151,6 @@ router.get('/todays-collections', async (req, res) => {
     const { userSubgroups } = req.query;
     
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
     const localCashReceiptsPath = path.join(__dirname, '..', 'db', 'cash-receipts.json');
     const approvedCashReceiptsPath = path.join(__dirname, '..', 'db', 'approved', 'cash-receipts.json');
 
@@ -165,15 +160,13 @@ router.get('/todays-collections', async (req, res) => {
     let approvedCashReceipts = [];
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { where: { DATE: (v) => !!v && isToday(v) } });
     } catch (error) {
       console.error('Error reading CASH.json:', error);
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading CMPL.json:', error);
     }
@@ -269,8 +262,6 @@ router.get('/todays-collections-detailed', async (req, res) => {
     const { userSubgroups, userName } = req.query;
     
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
     const localCashReceiptsPath = path.join(__dirname, '..', 'db', 'cash-receipts.json');
     const approvedCashReceiptsPath = path.join(__dirname, '..', 'db', 'approved', 'cash-receipts.json');
 
@@ -280,15 +271,13 @@ router.get('/todays-collections-detailed', async (req, res) => {
     let approvedCashReceipts = [];
 
     try {
-      const cashFileContents = await fs.readFile(cashPath, 'utf-8');
-      cashData = JSON.parse(cashFileContents);
+      cashData = await readDbf('CASH', { where: { DATE: (v) => !!v && isToday(v) } });
     } catch (error) {
       console.error('Error reading CASH.json:', error);
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading CMPL.json:', error);
     }
@@ -421,13 +410,11 @@ router.get('/balance-uddhari', async (req, res) => {
     const { userSubgroups } = req.query;
     
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
 
     let cmplData = [];
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading CMPL.json:', error);
       return res.status(500).json({ message: 'Error loading balance data.' });
@@ -493,23 +480,19 @@ router.get('/unbilled-customers', async (req, res) => {
       return res.json({ subgroups: [] });
     }
     
-    const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
 
     let billData = [];
     let cmplData = [];
 
     try {
-      const billFileContents = await fs.readFile(billPath, 'utf-8');
-      billData = JSON.parse(billFileContents);
+      billData = await readDbf('BILL', { fields: ['C_CODE', 'CCODE', 'PARTY', 'DATE'] });
     } catch (error) {
       console.error('Error reading BILL.json:', error);
       // If billing data is missing, we will still attempt to respond with empty buckets
     }
 
     try {
-      const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-      cmplData = JSON.parse(cmplFileContents);
+      cmplData = await readDbf('CMPL');
     } catch (error) {
       console.error('Error reading CMPL.json:', error);
       return res.status(500).json({ message: 'Error loading customers data.' });

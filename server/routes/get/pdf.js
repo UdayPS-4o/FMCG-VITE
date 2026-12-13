@@ -303,11 +303,10 @@ router.get('/check-or-generate-invoice-pdf/:id', async (req, res) => {
 });
 
 // Helper function to read and parse DBF JSON files
-const readDbfJson = async (filename) => {
-  const jsonPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', filename);
+const { readDbf } = require('../../utils/dbfTable');
+const readDbfJson = async (filename, opts) => {
   try {
-    const data = await fs.readFile(jsonPath, 'utf8');
-    return JSON.parse(data);
+    return await readDbf(filename, opts);
   } catch (error) {
     console.error(`Error reading DBF JSON file ${filename}:`, error);
     throw error;
@@ -454,8 +453,8 @@ router.get('/dbf-invoice/:series/:billNo', async (req, res) => {
     let billDbfRecords, billDtlDbfRecords, partyRecords, productRecords;
     try {
       [billDbfRecords, billDtlDbfRecords, partyRecords, productRecords] = await Promise.all([
-        readDbfJson('BILL.json'),
-        readDbfJson('BILLDTL.json'),
+        readDbfJson('BILL.json', { where: { SERIES: series, BILL: (v) => v?.toString() === billNo?.toString() } }),
+        readDbfJson('BILLDTL.json', { where: { SERIES: series, BILL: (v) => v?.toString() === billNo?.toString() } }),
         readDbfJson('CMPL.json'),
         readDbfJson('PMPL.json')
       ]);
@@ -634,8 +633,8 @@ router.get('/dbf-invoice-data/:series/:billNo', async (req, res) => {
     let billDbfRecords, billDtlDbfRecords, partyRecords, productRecords;
     try {
       [billDbfRecords, billDtlDbfRecords, partyRecords, productRecords] = await Promise.all([
-        readDbfJson('BILL.json'),
-        readDbfJson('BILLDTL.json'),
+        readDbfJson('BILL.json', { where: { SERIES: series, BILL: (v) => v?.toString() === billNo?.toString() } }),
+        readDbfJson('BILLDTL.json', { where: { SERIES: series, BILL: (v) => v?.toString() === billNo?.toString() } }),
         readDbfJson('CMPL.json'),
         readDbfJson('PMPL.json')
       ]);

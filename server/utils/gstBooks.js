@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { DbfORM } = require('../dbf-orm');
 const { readJsonStable, purchaseDocsAround, normInv, num, str, r2 } = require('./gstReturnData');
 const { dataDir } = require('./gstPortalClient');
+const { readDbf, dbfPath } = require('./dbfTable');
 
 const STORE = path.join(__dirname, '..', 'db', 'gst-books.json');
 const GSTIN_RE = /^\d{2}[A-Z0-9]{13}$/;
@@ -48,15 +49,15 @@ const exclusive = (fn) => {
   return run;
 };
 
-// ---------------------------------------------------------------- masters (CMPL.json)
+// ---------------------------------------------------------------- masters (CMPL.DBF)
 let masterCache = { mtime: 0, data: null };
 async function loadMasters() {
-  const file = path.join(dbfDir(), 'json', 'CMPL.json');
+  const file = dbfPath('CMPL');
   const stat = await fs.stat(file);
   if (!masterCache.data || masterCache.mtime !== stat.mtimeMs) {
     let rows;
     try {
-      ({ data: rows } = await readJsonStable(file, { retries: 3, waitMs: 1000 }));
+      rows = await readDbf('CMPL');
     } catch (e) {
       if (masterCache.data) return withLocalParties(masterCache.data);
       throw e;

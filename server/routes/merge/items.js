@@ -92,17 +92,7 @@ router.post('/sync', async (req, res) => {
         console.error('DBF insert error (items):', insErr);
         return res.status(500).json({ success: false, message: 'Failed inserting into PMPL.DBF', error: insErr.message });
       }
-
-      // Update PMPL.json
-      let pmplJson = [];
-      try {
-        const content = await fs.readFile(pmplJsonPath, 'utf8');
-        pmplJson = JSON.parse(content);
-      } catch (err) {
-        pmplJson = [];
-      }
-      pmplJson = pmplJson.concat(valid);
-      await fs.writeFile(pmplJsonPath, JSON.stringify(pmplJson, null, 2));
+      // Readers use PMPL.DBF directly, so no JSON copy to update here.
     }
 
     await pmplDbf.close();

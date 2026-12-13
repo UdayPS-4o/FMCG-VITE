@@ -56,6 +56,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const dbfTable = require('./utils/dbfTable');
 const os = require('os');
 
 // ── Tunables (all overridable from .env) ─────────────────────────────────────
@@ -210,8 +211,8 @@ function cmplLookup(p10) {
     if (!_cmpl || now - _cmplAt > CMPL_TTL) {
         try {
             const dbf = process.env.DBF_FOLDER_PATH;
-            const file = dbf ? path.join(dbf, 'data', 'json', 'CMPL.json') : null;
-            _cmpl = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+            const file = dbf ? dbfTable.dbfPath('CMPL') : null;
+            _cmpl = file && fs.existsSync(file) ? dbfTable.readDbfSync('CMPL') : [];
             _cmplAt = now;
         } catch (e) {
             _cmpl = _cmpl || [];

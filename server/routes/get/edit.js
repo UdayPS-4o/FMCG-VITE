@@ -13,6 +13,7 @@ const {
 } = require("../utilities");
 const jwt = require('jsonwebtoken');
 const { DBFFile } = require('../../dbf-orm/dbffile');
+const { readDbf, dbfPath } = require('../../utils/dbfTable');
 
 // JWT secret key
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
@@ -91,7 +92,7 @@ const renumberInvoicesAfterDelete = async (pendingInvoices, deletedRecord) => {
   approved.forEach(r => { if (sameSeries(r.series)) used.add(parseInt(r.billNo, 10)); });
 
   if (process.env.DBF_FOLDER_PATH) {
-    const billdtl = await readJsonArray(path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'billdtl.json'));
+    const billdtl = await readDbf('BILLDTL', { fields: ['SERIES', 'BILL'] }).catch(() => []);
     billdtl.forEach(r => { if (sameSeries(r.SERIES)) used.add(parseInt(r.BILL, 10)); });
   }
 
@@ -480,10 +481,10 @@ app.get("/api/test-details/:series/:billNo", async (req, res) => {
     }
 
     // Define file paths
-    const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-    const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-    const pmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PMPL.json');
+    const billPath = dbfPath('BILL');
+    const billDtlPath = dbfPath('BILLDTL');
+    const cmplPath = dbfPath('CMPL');
+    const pmplPath = dbfPath('PMPL');
 
     // Check if required files exist
     const requiredFiles = [billPath, billDtlPath, cmplPath, pmplPath];
@@ -499,69 +500,12 @@ app.get("/api/test-details/:series/:billNo", async (req, res) => {
       }
     }
 
-    // Helper function to find bill details efficiently by streaming
-    const findBillDetailsStreaming = async (filePath, targetSeries, targetBillNo) => {
-      const fileStream = fsSync.createReadStream(filePath);
-      const rl = readline.createInterface({
-        input: fileStream,
-        crlfDelay: Infinity
-      });
-
-      const matchingDetails = [];
-      let isFirstLine = true;
-      let isInArray = false;
-      let processedLines = 0;
-      const startTime = Date.now();
-
-      for await (const line of rl) {
-        processedLines++;
-        const trimmedLine = line.trim();
-        
-        // Skip empty lines
-        if (!trimmedLine) continue;
-        
-        // Handle JSON array start
-        if (trimmedLine === '[') {
-          isInArray = true;
-          continue;
-        }
-        
-        // Handle JSON array end
-        if (trimmedLine === ']') {
-          break;
-        }
-        
-        // Skip if not in array yet
-        if (!isInArray) continue;
-        
-        // Remove trailing comma if present
-        let jsonLine = trimmedLine;
-        if (jsonLine.endsWith(',')) {
-          jsonLine = jsonLine.slice(0, -1);
-        }
-        
-        try {
-          const detail = JSON.parse(jsonLine);
-          // Check if this detail matches our criteria
-          if (detail.SERIES === targetSeries && detail.BILL.toString() === targetBillNo.toString()) {
-            matchingDetails.push(detail);
-          }
-        } catch (parseError) {
-          // Skip malformed JSON lines
-          console.warn('Skipping malformed JSON line:', jsonLine.substring(0, 100));
-        }
-      }
-       
-       const endTime = Date.now();
-       console.log(`Streaming completed: processed ${processedLines} lines in ${endTime - startTime}ms, found ${matchingDetails.length} matching details`);
-       return matchingDetails;
-    };
 
     // Read required data files (except BILLDTL which we'll stream)
     const [billData, cmplData, pmplData] = await Promise.all([
-      fs.readFile(billPath, 'utf8').then(data => JSON.parse(data)),
-      fs.readFile(cmplPath, 'utf8').then(data => JSON.parse(data)),
-      fs.readFile(pmplPath, 'utf8').then(data => JSON.parse(data))
+      readDbf('BILL', { where: { SERIES: series } }),
+      readDbf('CMPL'),
+      readDbf('PMPL')
     ]);
 
     // Find the main bill record
@@ -578,8 +522,7 @@ app.get("/api/test-details/:series/:billNo", async (req, res) => {
     }
 
     // Find bill details using streaming approach
-    console.log(`Streaming BILLDTL.json to find details for series: ${series}, billNo: ${billNo}`);
-    const billDetails = await findBillDetailsStreaming(billDtlPath, series, billNo);
+    const billDetails = await readDbf('BILLDTL', { where: { SERIES: series, BILL: (v) => v != null && v.toString() === billNo.toString() } });
 
     // Create lookup maps for party and product details
     const partyDetailsMap = cmplData.reduce((acc, party) => {
@@ -682,10 +625,10 @@ app.get("/api/details/:series/:billNo", verifyToken, async (req, res) => {
     }
 
     // Define file paths
-    const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-    const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-    const pmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PMPL.json');
+    const billPath = dbfPath('BILL');
+    const billDtlPath = dbfPath('BILLDTL');
+    const cmplPath = dbfPath('CMPL');
+    const pmplPath = dbfPath('PMPL');
     const usersPath = path.join(__dirname, '..', '..', 'db', 'users.json');
 
     // Check if required files exist
@@ -704,10 +647,10 @@ app.get("/api/details/:series/:billNo", verifyToken, async (req, res) => {
 
     // Read all required data files
     const [billData, billDtlData, cmplData, pmplData, usersData] = await Promise.all([
-      fs.readFile(billPath, 'utf8').then(data => JSON.parse(data)),
-      fs.readFile(billDtlPath, 'utf8').then(data => JSON.parse(data)),
-      fs.readFile(cmplPath, 'utf8').then(data => JSON.parse(data)),
-      fs.readFile(pmplPath, 'utf8').then(data => JSON.parse(data)),
+      readDbf('BILL', { where: { SERIES: series } }),
+      readDbf('BILLDTL', { where: { SERIES: series, BILL: (v) => v != null && v.toString() === billNo.toString() } }),
+      readDbf('CMPL'),
+      readDbf('PMPL'),
       fs.readFile(usersPath, 'utf8').then(data => JSON.parse(data))
     ]);
 

@@ -4,13 +4,12 @@ const fs = require('fs').promises;
 const path = require('path');
 require('dotenv').config();
 
-const godownsFilePath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'godown.json');
+const { readDbf } = require('../utils/dbfTable');
 
 // Route to get godowns
 router.get('/godowns', async (req, res) => {
     try {
-        const data = await fs.readFile(godownsFilePath, 'utf8');
-        const godowns = JSON.parse(data);
+        const godowns = await readDbf('GODOWN');
         res.json(godowns);
     } catch (error) {
         console.error('Error fetching godowns.json:', error);

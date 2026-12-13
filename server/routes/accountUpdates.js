@@ -29,9 +29,9 @@ const EDITABLE_FIELDS = [
 
 const str = (v) => (v == null ? '' : String(v).trim());
 
+const { readDbf } = require('../utils/dbfTable');
 async function readCmpl() {
-  const file = path.resolve(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json');
-  return JSON.parse(await fs.readFile(file, 'utf8'));
+  return readDbf('CMPL');
 }
 
 async function readUpdates() {

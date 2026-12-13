@@ -58,8 +58,23 @@ const getRefDates = (days = DEFAULT_RANGE_DAYS) => {
   };
 };
 
-// ---------- Cached JSON loading ----------
-const dataDir = (folder = process.env.DBF_FOLDER_PATH) => path.join(folder, 'data', 'json');
+// ---------- Cached DBF loading ----------
+const { readDbf, dbfPath } = require('../utils/dbfTable');
+
+// Only these fields are decoded for each loader (the projections below use nothing else).
+const DETAIL_FIELDS = ['DATE', 'SERIES', 'BILL', 'CODE', 'PRODUCT', 'UNIT', 'MULT_F', 'QTY', 'NET10'];
+const LOAD_FIELDS = {
+  bill: ['DATE', 'SERIES', 'BILL', 'C_NAME', 'N_B_AMT', 'CASH', 'DUE_DAYS', 'RECD'],
+  cash: ['DATE', 'VR', 'C_CODE', 'AC_NAME', 'REMARK', 'CR', 'DR', 'M_GROUP1'],
+  cmpl: ['C_CODE', 'C_NAME', 'M_GROUP', 'C_PHONE', 'C_MOBILE'],
+  billdtl: DETAIL_FIELDS,
+  purdtl: DETAIL_FIELDS,
+  pur: ['DATE', 'SERIES', 'BILL', 'C_NAME'],
+  company: ['C_CODE', 'C_NAME'],
+  pmpl: ['CODE', 'PRODUCT', 'STK'],
+  'bill-daily': ['DATE', 'N_B_AMT'],
+  'billdtl-daily': ['DATE', 'CODE', 'NET10'],
+};
 
 // Prior financial-year folders sit next to the current one: D01-2425, D01-2526, D01-2627 ...
 const prevYearFolder = (yearsBack) => {
@@ -84,7 +99,7 @@ const cache = new Map(); // key -> { mtimeMs, promise }
 // Load `fileName` from `folder`, run `project(rows)` on it, and cache the result by mtime.
 // The promise is cached so concurrent requests share a single parse of the file.
 async function loadProjected(key, folder, fileName, project) {
-  const filePath = path.join(dataDir(folder), fileName);
+  const filePath = dbfPath(fileName, folder);
   let stat;
   try {
     stat = await fs.promises.stat(filePath);
@@ -95,10 +110,7 @@ async function loadProjected(key, folder, fileName, project) {
   const hit = cache.get(cacheKey);
   if (hit && hit.mtimeMs === stat.mtimeMs) return hit.promise;
 
-  const promise = fs.promises.readFile(filePath, 'utf-8').then((text) => {
-    const rows = JSON.parse(text);
-    return project(Array.isArray(rows) ? rows.filter((r) => r && !r._deleted) : []);
-  });
+  const promise = readDbf(fileName, { folder, fields: LOAD_FIELDS[key] }).then((rows) => project(rows));
   cache.set(cacheKey, { mtimeMs: stat.mtimeMs, promise });
   promise.catch(() => {
     if (cache.get(cacheKey)?.promise === promise) cache.delete(cacheKey);

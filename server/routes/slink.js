@@ -9,6 +9,7 @@ const {
   saveDataToJsonFile,
   getSTOCKFILE,
 } = require('./utilities');
+const { readDbf, readDbfSafe, dbfPath } = require('../utils/dbfTable');
 const jwt = require('jsonwebtoken');
 
 // JWT secret key
@@ -82,10 +83,7 @@ const getCmplData = async () => {
 };
 
 const completeCmplData = async (C_CODE) => {
-  const dbfFilePath = path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CMPL.json');
-  const cmplData = await fs.readFile(dbfFilePath, 'utf8');
-  let jsonData = JSON.parse(cmplData);
-  let cmpld = jsonData.find((item) => item.C_CODE === C_CODE);
+  const [cmpld] = await readDbf('CMPL', { where: { C_CODE } });
   return cmpld;
 };
 
@@ -328,7 +326,7 @@ async function getNextGodownId(req, res) {
     const godownFilePaths = [
       path.join(__dirname, '..', 'db', 'godown.json'),
       path.join(__dirname, '..', 'db', 'approved', 'godown.json'),
-      path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'TRANSFER.json')
+      dbfPath('TRANSFER')
     ];
 
     // Get current file modification times
@@ -407,7 +405,7 @@ async function getNextGodownId(req, res) {
     const nextGodownId = maxInternalId + 1;
 
     // Get the TRANSFER.json data using getSTOCKFILE function
-    const transferData = await getSTOCKFILE('TRANSFER.json');
+    const transferData = await getSTOCKFILE('TRANSFER.json', { fields: ['SERIES', 'BILL'] });
     
     // Calculate the next transfer number for each series considering BOTH files
     const seriesMap = {};
@@ -542,7 +540,7 @@ async function getNextInvoiceId(req, res) {
     const invoiceFilePaths = [
       path.join(__dirname, '..', 'db', 'invoicing.json'),
       path.join(__dirname, '..', 'db', 'approved', 'invoicing.json'),
-      path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'billdtl.json'),
+      dbfPath('BILLDTL'),
       path.join(__dirname, '..', 'db', 'app', 'orders.json')
     ];
 
@@ -622,7 +620,7 @@ async function getNextInvoiceId(req, res) {
     const nextInvoiceId = maxInternalId + 1;
 
     // Get the billdtl.json data using getSTOCKFILE function
-    const billData = await getSTOCKFILE('billdtl.json');
+    const billData = await getSTOCKFILE('billdtl.json', { fields: ['SERIES', 'BILL'] });
     
     // Calculate the next bill number for each series considering BOTH files
     const seriesMap = {};
@@ -739,7 +737,7 @@ async function getNextCashReceiptId(req, res) {
     const cashReceiptFilePaths = [
       path.join(__dirname, '..', 'db', 'cash-receipts.json'),
       path.join(__dirname, '..', 'db', 'approved', 'cash-receipts.json'),
-      path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CASH.json')
+      dbfPath('CASH')
     ];
 
     // Get current file modification times
@@ -814,14 +812,7 @@ async function getNextCashReceiptId(req, res) {
     );
     
     // 2. Read CASH.json for transactions with BOOK="BR" (bank receipts)
-    const cashDbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CASH.json');
-    const cashDbfData = await fs.readFile(cashDbfPath, 'utf8').then(
-      (data) => JSON.parse(data),
-      (error) => {
-        console.error('Error reading CASH.json:', error);
-        return [];
-      }
-    );
+    const cashDbfData = await readDbfSafe('CASH', [], { fields: ['VR', 'SERIES', 'R_NO'] });
     
     // Filter CASH.json entries for bank receipts
     const brEntries = cashDbfData.filter(entry => 
@@ -931,7 +922,7 @@ async function getNextCashPaymentId(req, res) {
     const cashPaymentFilePaths = [
       path.join(__dirname, '..', 'db', 'cash-payments.json'), // Assuming cash-payments.json for local data
       path.join(__dirname, '..', 'db', 'approved', 'cash-payments.json'),
-      path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CASH.json')
+      dbfPath('CASH')
     ];
 
     // Get current file modification times
@@ -1006,14 +997,7 @@ async function getNextCashPaymentId(req, res) {
     );
 
     // 2. Read CASH.json for transactions
-    const cashDbfPath = path.join(process.env.DBF_FOLDER_PATH, 'data/json', 'CASH.json');
-    const cashDbfData = await fs.readFile(cashDbfPath, 'utf8').then(
-      (data) => JSON.parse(data),
-      (error) => {
-        console.error('Error reading CASH.json:', error);
-        return [];
-      }
-    );
+    const cashDbfData = await readDbfSafe('CASH', [], { fields: ['VR', 'SERIES', 'R_NO'] });
 
     // Filter CASH.json entries for cash payments ("CP")
     const cpEntries = cashDbfData.filter(entry =>

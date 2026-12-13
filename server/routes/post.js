@@ -41,14 +41,13 @@ function parseDateDDMMYYYY(dateStr) {
   return new Date(dateStr); // fallback for other formats
 }
 
+const { readDbf } = require('../utils/dbfTable');
 let cmplCache = null;
 async function getPartyName(partyCode) {
     if (!partyCode) return null;
     try {
         if (!cmplCache) {
-            const cmplDataPath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-            const cmplData = await fss.readFile(cmplDataPath, 'utf8');
-            cmplCache = JSON.parse(cmplData);
+            cmplCache = await readDbf('CMPL');
         }
         const party = cmplCache.find(p => p.C_CODE === partyCode);
         return party ? party.C_NAME.trim() : null;
@@ -161,7 +160,7 @@ app.post('/:formType', async (req, res) => {
       if (err.code !== 'ENOENT') console.error('Error reading approved purchases:', err);
     }
     try {
-      const pur = JSON.parse(await fss.readFile(path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'PUR.json'), 'utf8'));
+      const pur = await readDbf('PUR', { fields: ['BILL', 'BILL_BB'] });
       (pur || []).forEach(r => { addBill(r.BILL); addBill(r.BILL_BB); });
     } catch (err) {
       console.error('Error reading PUR.json for bill check:', err);
@@ -390,16 +389,7 @@ app.get('/add/godown', async (req, res) => {
   data = decodeURIComponent(data);
   data = JSON.parse(data);
 
-  const getDbfData = async (file) => {
-    let filepath = path.join(
-      process.env.DBF_FOLDER_PATH,
-      'data',
-      'json',
-      file.replace(/\.dbf$/i, '.json'),
-    );
-    const data = fs.readFileSync(filepath, 'utf8');
-    return JSON.parse(data);
-  };
+  const getDbfData = async (file) => readDbf(file);
   const jsonGodown = await getDbfData('godown.json');
   const pmplJSON = (await getDbfData('pmpl.json')).filter((item) => item.STK > 0);
 
@@ -436,16 +426,7 @@ app.get('/add/godown', async (req, res) => {
 });
 
 app.get('/api/TRFLAST', async (req, res) => {
-  const getDbfData = async (file) => {
-    let filepath = path.join(
-      process.env.DBF_FOLDER_PATH,
-      'data',
-      'json',
-      file.replace(/\.dbf$/i, '.json'),
-    );
-    const data = fs.readFileSync(filepath, 'utf8');
-    return JSON.parse(data);
-  };
+  const getDbfData = async (file) => readDbf(file);
   const trfJSON = await getDbfData('transfer.json');
   const TRFLAST = parseInt(trfJSON[trfJSON.length - 1].BILL);
   const godownJSON = await fs.promises

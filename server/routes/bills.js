@@ -1,10 +1,13 @@
 const express = require('express');
 const router = express.Router();
+// Old JSON-to-DBF handlers, kept for reference only: this router is never mounted.
+const legacyRoutes = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
 const csv = require('fast-csv');
 const { DbfSync } = require('../utils/dbf-sync');
 const { DbfORM } = require('../dbf-orm');
+const { readDbf } = require('../utils/dbfTable');
 require('dotenv').config();
 
 const LOADING_EXP_CODE = 'EE046';
@@ -77,10 +80,7 @@ router.get('/bills', async (req, res) => {
         if (!DBF_FOLDER_PATH) {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
-        const billsPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'bill.json');
-        const data = await fs.readFile(billsPath, 'utf8');
-
-        const bills = JSON.parse(data);
+        const bills = await readDbf('BILL');
         res.json(bills);
     } catch (error) {
         console.error('Error fetching bill.json:', error);
@@ -285,12 +285,11 @@ router.get('/godown-stock/:godownCode', async (req, res) => {
     }
 
     const stockFilePath = path.join(dbPath, `daily_stock_${godownCode}.csv`);
-    const pmplFilePath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'pmpl.json');
 
     try {
         // Read stock and pmpl files
         const stockFileContent = await fs.readFile(stockFilePath, 'utf-8');
-        const pmplData = JSON.parse(await fs.readFile(pmplFilePath, 'utf-8'));
+        const pmplData = await readDbf('PMPL');
 
         // Create a map for easy lookup of product details
         const pmplMap = new Map();
@@ -366,9 +365,7 @@ router.get('/bill-details/:series/:billNo', async (req, res) => {
         if (!DBF_FOLDER_PATH) {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
-        const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const data = await fs.readFile(billDtlPath, 'utf8');
-        const allDetails = JSON.parse(data);
+        const allDetails = await readDbf('BILLDTL', { where: { SERIES: series, BILL: Number(billNo) } });
 
         const filteredDetails = allDetails.filter(
           (item) => item.SERIES === series && item.BILL === Number(billNo)
@@ -398,15 +395,13 @@ router.post('/bill-details-full', async (req, res) => {
         if (!DBF_FOLDER_PATH) {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
-        const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'bill.json');
-        const data = await fs.readFile(billPath, 'utf8');
-        const allBills = JSON.parse(data);
-
         // Parse bill numbers and filter bills
         const billFilters = billNumbers.map(bill => {
             const [series, billNo] = bill.split('-');
             return { series: series?.trim(), billNo: billNo?.trim() };
         }).filter(filter => filter.series && filter.billNo);
+        const wantedSeries = [...new Set(billFilters.map(f => f.series))];
+        const allBills = await readDbf('BILL', { where: { SERIES: wantedSeries } });
 
         const filteredBills = allBills.filter(bill => {
             return billFilters.some(filter => {
@@ -611,13 +606,8 @@ router.get('/van-loading', async (req, res) => {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
 
-        const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-        const pmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'pmpl.json');
-
-        const billDtlData = JSON.parse(await fs.readFile(billDtlPath, 'utf8'));
-        const cmplData = JSON.parse(await fs.readFile(cmplPath, 'utf8'));
-        const pmplData = JSON.parse(await fs.readFile(pmplPath, 'utf8'));
+        const cmplData = await readDbf('CMPL');
+        const pmplData = await readDbf('PMPL');
 
         // Create party details map
         const partyDetailsMap = cmplData.reduce((acc, party) => {
@@ -634,6 +624,10 @@ router.get('/van-loading', async (req, res) => {
             const [series, billNo] = bill.trim().split('-');
             return { series: series.trim(), billNo: billNo.trim() };
         });
+
+        // BILL2 format is "SERIES-    NUMBER" (number right-aligned in 5 characters)
+        const wantedBill2 = new Set(billFilters.map(f => `${f.series}-${f.billNo.padStart(5, ' ')}`));
+        const billDtlData = await readDbf('BILLDTL', { where: { BILL2: (v) => wantedBill2.has(v || '') } });
 
         // Filter bill details based on provided bill numbers
         let filteredData = billDtlData.filter(item => {
@@ -747,11 +741,8 @@ router.get('/search', async (req, res) => {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
 
-        const billPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'bill.json');
-        const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-
-        const billData = JSON.parse(await fs.readFile(billPath, 'utf8'));
-        const cmplData = JSON.parse(await fs.readFile(cmplPath, 'utf8'));
+        const billData = await readDbf('BILL');
+        const cmplData = await readDbf('CMPL');
 
         // Create party details map for name lookup
         const partyDetailsMap = cmplData.reduce((acc, party) => {
@@ -879,19 +870,11 @@ router.get('/details/:series/:billNumber', async (req, res) => {
         };
 
         // Build candidate paths for upper/lowercase variants
-        const billPathUpper = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILL.json');
-        const billPathLower = path.join(DBF_FOLDER_PATH, 'data', 'json', 'bill.json');
-        const billdtlPathUpper = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const billdtlPathLower = path.join(DBF_FOLDER_PATH, 'data', 'json', 'billdtl.json');
-        const cmplPathUpper = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-        const cmplPathLower = path.join(DBF_FOLDER_PATH, 'data', 'json', 'cmpl.json');
-        const pmplPathUpper = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PMPL.json');
-        const pmplPathLower = path.join(DBF_FOLDER_PATH, 'data', 'json', 'pmpl.json');
 
-        const billData = await readJsonSafe(billPathUpper, billPathLower);
-        const billdtlData = await readJsonSafe(billdtlPathUpper, billdtlPathLower);
-        const cmplData = await readJsonSafe(cmplPathUpper, cmplPathLower);
-        const pmplData = await readJsonSafe(pmplPathUpper, pmplPathLower);
+        const billData = await readDbf('BILL', { where: { SERIES: series, BILL: (v) => v != null && v.toString() === billNumber.toString() } });
+        const billdtlData = await readDbf('BILLDTL', { where: { SERIES: series, BILL: (v) => v != null && v.toString() === billNumber.toString() } });
+        const cmplData = await readDbf('CMPL');
+        const pmplData = await readDbf('PMPL');
         
         // Read users data for salesman mapping
         const usersPath = path.join(__dirname, '..', 'db', 'users.json');
@@ -1068,7 +1051,14 @@ router.get('/details/:series/:billNumber', async (req, res) => {
 });
 
 // Route to update old bills with direct DBF merging
-router.post('/update-old-bill', async (req, res) => {
+router.post('/update-old-bill', (req, res) => {
+    // Disabled: this rebuilt BILL.DBF / BILLDTL.DBF from the data/json copies, which are no longer
+    // kept up to date, so it would overwrite FoxPro with stale data. Bills are edited through
+    // POST /api/update-old-bill-dbffile, which writes the DBF files directly.
+    res.status(410).json({ success: false, message: 'This endpoint has been removed. Use /api/update-old-bill-dbffile.' });
+});
+
+legacyRoutes.post('/update-old-bill', async (req, res) => {
     const { 
         series, 
         billNumber, 
@@ -1243,7 +1233,14 @@ router.post('/save-edit', async (req, res) => {
 });
 
 // Apply edits from edit.json to DBF files
-router.post('/apply-edits/:series/:billNo', async (req, res) => {
+router.post('/apply-edits/:series/:billNo', (req, res) => {
+    // Disabled: this rebuilt BILL.DBF / BILLDTL.DBF from the data/json copies, which are no longer
+    // kept up to date, so it would overwrite FoxPro with stale data. Bills are edited through
+    // POST /api/update-old-bill-dbffile, which writes the DBF files directly.
+    res.status(410).json({ success: false, message: 'This endpoint has been removed. Use /api/update-old-bill-dbffile.' });
+});
+
+legacyRoutes.post('/apply-edits/:series/:billNo', async (req, res) => {
     try {
         const { series, billNo } = req.params;
         
@@ -1421,7 +1418,14 @@ router.get('/get-edit/:series/:billNo', async (req, res) => {
 });
 
 // Manual DBF synchronization endpoint
-router.post('/sync-dbf', async (req, res) => {
+router.post('/sync-dbf', (req, res) => {
+    // Disabled: this rebuilt BILL.DBF / BILLDTL.DBF from the data/json copies, which are no longer
+    // kept up to date, so it would overwrite FoxPro with stale data. Bills are edited through
+    // POST /api/update-old-bill-dbffile, which writes the DBF files directly.
+    res.status(410).json({ success: false, message: 'This endpoint has been removed. Use /api/update-old-bill-dbffile.' });
+});
+
+legacyRoutes.post('/sync-dbf', async (req, res) => {
     try {
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
         if (!DBF_FOLDER_PATH) {

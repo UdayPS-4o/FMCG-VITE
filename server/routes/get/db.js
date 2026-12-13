@@ -2,6 +2,7 @@ const express = require('express');
 const app = express.Router();
 const fs = require('fs').promises;
 const path = require('path');
+const { readDbf, dbfPath } = require('../../utils/dbfTable');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
@@ -161,17 +162,7 @@ app.get('/dbf/:file', async (req, res) => {
 
   try {
     // let dbfFiles = await getDbfData(path.join(__dirname,"..",'d01-2324','data', file));
-    let dbfFiles = await fs
-      .readFile(
-        path.join(
-          process.env.DBF_FOLDER_PATH,
-          'data',
-          'json',
-          file.replace('.dbf', '.json').replace('.DBF', '.json'),
-        ),
-        'utf8',
-      )
-      .then((data) => JSON.parse(data));
+    let dbfFiles = await readDbf(file);
     res.render('pages/db/dbf', { dbfFiles, name: file, file: file });
     // res.json(dbfFile);
   } catch (error) {
@@ -184,17 +175,9 @@ app.get('/api/dbf/:file', async (req, res) => {
   const clientHash = req.headers['if-none-match'] || req.query.hash;
 
   try {
-    const filePath = path.join(
-      process.env.DBF_FOLDER_PATH,
-      'data',
-      'json',
-      file.replace('.dbf', '.json').replace('.DBF', '.json'),
-    );
+    console.log(`Processing file request for: ${file}, path: ${dbfPath(file)}`);
 
-    console.log(`Processing file request for: ${file}, path: ${filePath}`);
-
-    let data = await fs.readFile(filePath, 'utf8');
-    let dbfFiles = JSON.parse(data);
+    let dbfFiles = await readDbf(file);
 
     let whitelist = [
       'C_NAME', 'C_CODE', 'M_GROUP', 'PRODUCT', 'CODE', 'MRP1', 'STK',
@@ -274,11 +257,8 @@ app.get('/dbf', async (req, res) => {
 
 app.get('/tooltip/:CODE/:C_CODE', verifyToken, async (req, res) => {
   const { CODE, C_CODE } = req.params;
-  const filePath = path.join(process.env.DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-
   try {
-    const fileData = await fs.readFile(filePath, 'utf8');
-    const jsonData = JSON.parse(fileData);
+    const jsonData = await readDbf('BILLDTL', { where: { CODE, C_CODE } });
 
     if (!Array.isArray(jsonData)) {
       console.error('BILLDTL.json is not an array');

@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs').promises;
+const { readDbf } = require('../../utils/dbfTable');
 const { getPartyByCode } = require('../utilities');
 
 const router = express.Router();
@@ -397,14 +398,12 @@ router.post('/item-wise-stock-register', async (req, res) => {
         
         // Read data files
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-        const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const purDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PURDTL.json');
-        const transferPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'TRANSFER.json');
-        
+        const wantCode = String(itemCode || '').trim().toUpperCase();
+        const byItem = { where: { CODE: (v) => String(v || '').trim().toUpperCase() === wantCode } };
         const [billDtlData, purDtlData, transferData] = await Promise.all([
-            fs.readFile(billDtlPath, 'utf-8').then(data => JSON.parse(data)),
-            fs.readFile(purDtlPath, 'utf-8').then(data => JSON.parse(data)),
-            fs.readFile(transferPath, 'utf-8').then(data => JSON.parse(data))
+            readDbf('BILLDTL', byItem),
+            readDbf('PURDTL', byItem),
+            readDbf('TRANSFER', byItem)
         ]);
         
         // Calculate opening stock only once at the start date

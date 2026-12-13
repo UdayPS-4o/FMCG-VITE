@@ -11,6 +11,7 @@ const gsp = require('../../utils/gstPortalClient');
 const data = require('../../utils/gstReturnData');
 const build = require('../../utils/gstFilingBuilders');
 const books = require('../../utils/gstBooks');
+const { readDbf, dbfPath } = require('../../utils/dbfTable');
 
 const router = express.Router();
 
@@ -88,8 +89,7 @@ router.delete('/gst/auth/token', handle(async (req, res) => {
 // Used for tooltips on GSTIN columns. Rebuilt only when either file changes.
 let partyCache = { key: '', names: {} };
 router.get('/gst/party-names', handle(async (req, res) => {
-  const dir = path.join(process.env.DBF_FOLDER_PATH || '', 'data', 'json');
-  const files = ['CMPL.json', 'PUR.json'].map((f) => path.join(dir, f));
+  const files = ['CMPL', 'PUR'].map((f) => dbfPath(f));
   const stats = await Promise.all(files.map((f) => fs.stat(f).catch(() => null)));
   const key = stats.map((s) => (s ? s.mtimeMs : 0)).join('|');
   if (key !== partyCache.key) {
@@ -103,7 +103,7 @@ router.get('/gst/party-names', handle(async (req, res) => {
     };
     let cmpl, pur;
     try {
-      [cmpl, pur] = await Promise.all(files.map((f, i) => (stats[i] ? data.readJsonStable(f, { retries: 3, waitMs: 1000 }).then((r) => r.data) : Promise.resolve([]))));
+      [cmpl, pur] = await Promise.all(files.map((f, i) => (stats[i] ? readDbf(['CMPL', 'PUR'][i]) : Promise.resolve([]))));
 
     } catch (e) {
       if (partyCache.key) return res.json(partyCache.names); // mid-update: serve the previous list

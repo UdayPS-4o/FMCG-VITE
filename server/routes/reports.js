@@ -5,6 +5,7 @@ const path = require('path');
 const XLSX = require('xlsx');
 const axios = require('axios');
 const { getDbfData } = require('./utilities'); // Assuming utilities are in the same directory or adjust path
+const { readDbf } = require('../utils/dbfTable');
 const { readGstCredentials } = require('../utils/gstCredentials');
 require('dotenv').config();
 
@@ -57,9 +58,7 @@ router.get('/companies', async (req, res) => {
   try {
     // Adjusted path to COMPANY.json, assuming it's in the same 'json' directory
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const companyFilePath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'COMPANY.json');
-    const data = await fs.readFile(companyFilePath, 'utf8');
-    const companies = JSON.parse(data);
+    const companies = await readDbf('COMPANY');
     
     // The frontend expects { value: string, text: string }
     // Assuming COMPANY.json has C_CODE and C_NAME (or similar)
@@ -113,32 +112,26 @@ router.get('/item-wise-sales', async (req, res) => {
     endDate.setHours(23, 59, 59, 999); // Include the entire end date
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-    const billdtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json'); 
-    const companyPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'COMPANY.json');
 
     let billdtlData = [];
     let cmplData = []; // Changed from acmastData
     let companyData = []; // Changed from acmastData
 
     try {
-      const billdtlFileContents = await fs.readFile(billdtlPath, 'utf-8');
-      billdtlData = JSON.parse(billdtlFileContents);
+      billdtlData = await readDbf('BILLDTL', { where: { DATE: (v) => { if (!v) return false; const d = new Date(v); return d >= startDate && d <= endDate; } } });
     } catch (error) {
       console.error('Error reading or parsing BILLDTL.json:', error);
       return res.status(500).json({ message: 'Error loading sales data.' });
     }
     
     try {
-        const cmplFileContents = await fs.readFile(cmplPath, 'utf-8'); // Read CMPL.json
-        cmplData = JSON.parse(cmplFileContents); // Parse CMPL.json
+        cmplData = await readDbf('CMPL');
     } catch (error) {
         console.error('Error reading or parsing CMPL.json:', error); // Updated error message
     }
     
     try {
-        const companyFileContents = await fs.readFile(companyPath, 'utf-8');// Read COMPANY.json
-        companyData = JSON.parse(companyFileContents);// Parse COMPANY.json
+        companyData = await readDbf('COMPANY');
     } catch (error) {
         console.error('Error reading or parsing COMPANY.json:', error); // Updated error message
     }
@@ -342,23 +335,19 @@ router.get('/reports/company-wise-sales', async (req, res) => {
     endDate.setHours(23, 59, 59, 999); // Include the whole end day
 
     const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;    
-    const billdtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-    const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json'); // Changed from ACMAST.json
 
     let billdtlData = [];
     let cmplData = []; // Changed from acmastData
 
     try {
-      const billdtlFileContents = await fs.readFile(billdtlPath, 'utf-8');
-      billdtlData = JSON.parse(billdtlFileContents);
+      billdtlData = await readDbf('BILLDTL', { where: { DATE: (v) => { if (!v) return false; const d = new Date(v); return d >= startDate && d <= endDate; } } });
     } catch (error) {
       console.error('Error reading or parsing BILLDTL.json:', error);
       return res.status(500).json({ message: 'Error loading sales data.' });
     }
     
     try {
-        const cmplFileContents = await fs.readFile(cmplPath, 'utf-8'); // Read CMPL.json
-        cmplData = JSON.parse(cmplFileContents); // Parse CMPL.json
+        cmplData = await readDbf('CMPL');
     } catch (error) {
         console.error('Error reading or parsing CMPL.json:', error); // Updated error message
     }
@@ -473,17 +462,15 @@ router.get('/filter-options', async (req, res) => {
 
     try {
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-        const billDtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-
-        const billDtlData = JSON.parse(await fs.readFile(billDtlPath, 'utf-8'));
-        const cmplData = JSON.parse(await fs.readFile(cmplPath, 'utf-8'));
-
-        const partyMap = new Map(cmplData.map(cmp => [cmp.C_CODE, cmp.C_NAME]));
 
         const startDate = parseDate(fromDate);
         const endDate = parseDate(toDate);
         endDate.setHours(23, 59, 59, 999);
+
+        const billDtlData = await readDbf('BILLDTL', { where: { DATE: (v) => { const d = new Date(v); return d >= startDate && d <= endDate; } } });
+        const cmplData = await readDbf('CMPL');
+
+        const partyMap = new Map(cmplData.map(cmp => [cmp.C_CODE, cmp.C_NAME]));
 
         const relevantBillDtls = billDtlData.filter(item => {
             const itemDate = new Date(item.DATE);
@@ -590,32 +577,26 @@ router.get('/item-wise-purchase', async (req, res) => {
         endDate.setHours(23, 59, 59, 999);
 
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-        const purdtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PURDTL.json');
-        const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-        const companyPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'COMPANY.json');
 
         let purdtlData = [];
         let cmplData = [];
         let companyData = [];
 
         try {
-            const purdtlFileContents = await fs.readFile(purdtlPath, 'utf-8');
-            purdtlData = JSON.parse(purdtlFileContents);
+            purdtlData = await readDbf('PURDTL', { where: { DATE: (v) => { if (!v) return false; const d = new Date(v); return d >= startDate && d <= endDate; } } });
         } catch (error) {
             console.error('Error reading or parsing PURDTL.json:', error);
             return res.status(500).json({ message: 'Error loading purchase data.' });
         }
 
         try {
-            const cmplFileContents = await fs.readFile(cmplPath, 'utf-8');
-            cmplData = JSON.parse(cmplFileContents);
+            cmplData = await readDbf('CMPL');
         } catch (error) {
             console.error('Error reading or parsing CMPL.json:', error);
         }
 
         try {
-            const companyFileContents = await fs.readFile(companyPath, 'utf-8');
-            companyData = JSON.parse(companyFileContents);
+            companyData = await readDbf('COMPANY');
         } catch (error) {
             console.error('Error reading or parsing COMPANY.json:', error);
         }
@@ -779,17 +760,15 @@ router.get('/purchase-filter-options', async (req, res) => {
 
     try {
         const DBF_FOLDER_PATH = process.env.DBF_FOLDER_PATH;
-        const purdtlPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'PURDTL.json');
-        const cmplPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-
-        const purdtlData = JSON.parse(await fs.readFile(purdtlPath, 'utf-8'));
-        const cmplData = JSON.parse(await fs.readFile(cmplPath, 'utf-8'));
-
-        const partyMap = new Map(cmplData.map(cmp => [cmp.C_CODE, cmp.C_NAME]));
 
         const startDate = parseDate(fromDate);
         const endDate = parseDate(toDate);
         endDate.setHours(23, 59, 59, 999);
+
+        const purdtlData = await readDbf('PURDTL', { where: { DATE: (v) => { const d = new Date(v); return d >= startDate && d <= endDate; } } });
+        const cmplData = await readDbf('CMPL');
+
+        const partyMap = new Map(cmplData.map(cmp => [cmp.C_CODE, cmp.C_NAME]));
 
         const relevantPurDtls = purdtlData.filter(item => {
             const itemDate = new Date(item.DATE);
@@ -866,18 +845,14 @@ router.get('/pnb-stock-statement', async (req, res) => {
         const filterMonth = month ? parseInt(month, 10) : null;  // 1-based
         const filterYear  = year  ? parseInt(year,  10) : null;
 
-        const billdtlPath  = path.join(DBF_FOLDER_PATH, 'data', 'json', 'BILLDTL.json');
-        const purdtlPath   = path.join(DBF_FOLDER_PATH, 'data', 'json', 'purdtl.json');
-        const transferPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'TRANSFER.json');
-        const cmplPath     = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CMPL.json');
-        const prodPath     = path.join(DBF_FOLDER_PATH, 'data', 'json', 'prod.json');
+        const SUMMARY_FIELDS = { fields: ['CODE', 'QTY', 'DATE', 'RATE', 'MRP', 'PRODUCT', 'UNIT', 'NET10', 'AMT10', 'AMOUNT'] };
 
         const [billdtlData, purdtlData, transferData, cmplData, prodData] = await Promise.all([
-            fsPromises.readFile(billdtlPath, 'utf8').then(d => JSON.parse(d)).catch(() => []),
-            fsPromises.readFile(purdtlPath,  'utf8').then(d => JSON.parse(d)).catch(() => []),
-            fsPromises.readFile(transferPath,'utf8').then(d => JSON.parse(d)).catch(() => []),
-            fsPromises.readFile(cmplPath,    'utf8').then(d => JSON.parse(d)).catch(() => []),
-            fsPromises.readFile(prodPath,    'utf8').then(d => JSON.parse(d)).catch(() => [])
+            readDbf('BILLDTL', SUMMARY_FIELDS).catch(() => []),
+            readDbf('PURDTL', SUMMARY_FIELDS).catch(() => []),
+            readDbf('TRANSFER', SUMMARY_FIELDS).catch(() => []),
+            readDbf('CMPL').catch(() => []),
+            readDbf('PROD').catch(() => [])
         ]);
 
         // Build product name map from prod.json
@@ -1164,12 +1139,14 @@ router.get('/gstr2a-purchase-data', async (req, res) => {
             return res.status(500).json({ message: 'DBF_FOLDER_PATH environment variable not set.' });
         }
         
-        const purPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'pur.json');
-        const cashPath = path.join(DBF_FOLDER_PATH, 'data', 'json', 'CASH.json');
         
         // Read purchase data from both files
-        const purData = JSON.parse(await fs.readFile(purPath, 'utf8'));
-        const cashData = JSON.parse(await fs.readFile(cashPath, 'utf8'));
+        const purData = await readDbf('PUR');
+        const cashData = await readDbf('CASH', { where: { DATE: (v) => {
+            if (!v) return false;
+            const d = new Date(v);
+            return String(d.getMonth() + 1).padStart(2, '0') === month.substring(0, 2) && String(d.getFullYear()) === month.substring(2, 6);
+        } } });
         
         // Filter data for the specified month
         const monthStr = month.substring(0, 2);
