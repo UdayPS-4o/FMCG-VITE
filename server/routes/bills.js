@@ -60,7 +60,9 @@ async function postLoadingExpense(totalBoxes, billNumbers) {
     }
 }
 
-const billsDeliveryStatePath = path.join(__dirname, '..', 'db', 'BillsDeliveryRegister.json');
+// Bill delivery statuses (was db/BillsDeliveryRegister.json)
+const deliveryStore = require('../utils/deliveryStore');
+deliveryStore.init().catch(() => {});
 const vanLoadingHistoryPath = path.join(__dirname, '..', 'db', 'VanLoadingHistory.json');
 const vanLoadingSavesPath = path.join(__dirname, '..', 'db', 'VanLoadingSaves.json');
 const dbPath = path.join(__dirname, '..', 'db');
@@ -95,20 +97,10 @@ router.get('/bills', async (req, res) => {
 // Route to get bill delivery statuses
 router.get('/bills-delivery-status', async (req, res) => {
     try {
-        const data = await fs.readFile(billsDeliveryStatePath, 'utf8');
-        const content = JSON.parse(data);
-        if (Array.isArray(content)) {
-            res.json(content);
-        } else {
-            res.json([]);
-        }
+        res.json(await deliveryStore.list());
     } catch (error) {
-        if (error.code === 'ENOENT') {
-            res.json([]); // If file doesn't exist, it's not an error, just no statuses yet.
-        } else {
-            console.error('Error fetching BillsDeliveryRegister.json:', error);
-            res.status(500).json({ message: 'Failed to fetch bill delivery statuses' });
-        }
+        console.error('Error fetching bill delivery statuses:', error);
+        res.status(500).json({ message: 'Failed to fetch bill delivery statuses' });
     }
 });
 
@@ -120,44 +112,7 @@ router.post('/update-bill-delivery-status', async (req, res) => {
     }
 
     try {
-        let statuses = [];
-        try {
-            const data = await fs.readFile(billsDeliveryStatePath, 'utf8');
-            const content = JSON.parse(data);
-            if (Array.isArray(content)) {
-                statuses = content;
-            }
-        } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-        }
-
-        const existingEntryIndex = statuses.findIndex(item => item.key === key);
-        const currentDate = formatDateToDDMMYYYY(new Date());
-
-        if (existingEntryIndex > -1) {
-            const entry = statuses[existingEntryIndex];
-            if (status === 'BILLED') { 
-                statuses.splice(existingEntryIndex, 1);
-            } else {
-                entry.status = status;
-                if (status === 'PICKED') {
-                    entry.picked_date = currentDate;
-                    delete entry.delivered_date;
-                } else if (status === 'DELIVERED') {
-                    entry.delivered_date = currentDate;
-                }
-            }
-        } else if (status !== 'BILLED') {
-            const newEntry = { key, status };
-            if (status === 'PICKED') {
-                newEntry.picked_date = currentDate;
-            } else if (status === 'DELIVERED') {
-                newEntry.delivered_date = currentDate;
-            }
-            statuses.push(newEntry);
-        }
-
-        await fs.writeFile(billsDeliveryStatePath, JSON.stringify(statuses, null, 2));
+        await deliveryStore.setStatus(key, status, formatDateToDDMMYYYY(new Date()));
         res.json({ message: 'Status updated successfully.' });
     } catch (error) {
         console.error('Error updating bill delivery status:', error);

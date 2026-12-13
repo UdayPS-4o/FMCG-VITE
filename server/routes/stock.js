@@ -555,9 +555,7 @@ router.post('/api/calculate-next-day-stock', async (req, res) => {
     prevDate.setDate(prevDate.getDate() - 1);
     const prevDateStr = formatDateToDDMMYYYY(prevDate);
 
-    const billsDeliveryStatePath = path.join(__dirname, '..', 'db', 'BillsDeliveryRegister.json');
-    const registerData = await fs.readFile(billsDeliveryStatePath, 'utf8');
-    const register = JSON.parse(registerData);
+    const register = await require('../utils/deliveryStore').list();
 
     const pmplData = await getSTOCKFILE('pmpl.json');
     const pmplMap = new Map(pmplData.map(p => [p.CODE, p]));
