@@ -92,8 +92,12 @@ const renumberInvoicesAfterDelete = async (pendingInvoices, deletedRecord) => {
   approved.forEach(r => { if (sameSeries(r.series)) used.add(parseInt(r.billNo, 10)); });
 
   if (process.env.DBF_FOLDER_PATH) {
-    const billdtl = await readDbf('BILLDTL', { fields: ['SERIES', 'BILL'] }).catch(() => []);
-    billdtl.forEach(r => { if (sameSeries(r.SERIES)) used.add(parseInt(r.BILL, 10)); });
+    // BILL.DBF has bills started in FoxPro but not saved yet (no item lines in BILLDTL)
+    const [billdtl, bills] = await Promise.all([
+      readDbf('BILLDTL', { fields: ['SERIES', 'BILL'] }).catch(() => []),
+      readDbf('BILL', { fields: ['SERIES', 'BILL'] }).catch(() => []),
+    ]);
+    billdtl.concat(bills).forEach(r => { if (sameSeries(r.SERIES)) used.add(parseInt(r.BILL, 10)); });
   }
 
   const later = [];

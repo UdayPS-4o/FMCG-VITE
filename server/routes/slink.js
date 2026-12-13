@@ -541,6 +541,7 @@ async function getNextInvoiceId(req, res) {
       path.join(__dirname, '..', 'db', 'invoicing.json'),
       path.join(__dirname, '..', 'db', 'approved', 'invoicing.json'),
       dbfPath('BILLDTL'),
+      dbfPath('BILL'),
       path.join(__dirname, '..', 'db', 'app', 'orders.json')
     ];
 
@@ -619,13 +620,18 @@ async function getNextInvoiceId(req, res) {
     const maxInternalId = invoicingData.reduce((maxId, inv) => Math.max(maxId, parseInt(inv.id || 0, 10)), 0);
     const nextInvoiceId = maxInternalId + 1;
 
-    // Get the billdtl.json data using getSTOCKFILE function
-    const billData = await getSTOCKFILE('billdtl.json', { fields: ['SERIES', 'BILL'] });
-    
+    // Bill numbers already used in FoxPro. BILL.DBF gets the header as soon as a bill is
+    // started there; BILLDTL.DBF gets the item lines only when it is saved, so both count.
+    const [billDtlData, billHeaderData] = await Promise.all([
+      getSTOCKFILE('billdtl.json', { fields: ['SERIES', 'BILL'] }),
+      getSTOCKFILE('BILL', { fields: ['SERIES', 'BILL'] }),
+    ]);
+    const billData = billDtlData.concat(billHeaderData);
+
     // Calculate the next bill number for each series considering BOTH files
     const seriesMap = {};
-    
-    // Process billdtl.json (stock file)
+
+    // Process BILLDTL.DBF + BILL.DBF
     billData.forEach(entry => {
       const series = entry.SERIES?.toUpperCase(); // Ensure consistent casing
       const billNumber = Number(entry.BILL);
