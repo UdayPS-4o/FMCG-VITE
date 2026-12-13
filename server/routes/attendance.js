@@ -7,8 +7,10 @@ const { ensureDirectoryExistence } = require('./utilities');
 const { sendNotificationToAdmins, sendNotificationToUsers } = require('./push');
 const locationStore = require('./locationStore');
 const attendanceStore = require('../utils/attendanceStore');
-// Open the DB (and do the one-time records.json import) at boot, not on the first request
+const hrStore = require('../utils/hrStore');
+// Open the DBs (and do the one-time JSON imports) at boot, not on the first request
 attendanceStore.init().catch(() => {});
+hrStore.init().catch(() => {});
 
 require('dotenv').config();
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
@@ -743,19 +745,9 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
       calculatedBy: req.user.userId
     };
     
-    // Save salary calculation to a separate file
-    const salaryDir = path.join(__dirname, '..', 'db', 'salary');
-    const salaryFilePath = path.join(salaryDir, 'calculations.json');
-    await ensureDirectoryExistence(salaryFilePath);
-    let salaryCalculations = [];
-    
-    try {
-      const data = await fs.readFile(salaryFilePath, 'utf8');
-      salaryCalculations = JSON.parse(data);
-    } catch (error) {
-      salaryCalculations = [];
-    }
-    
+    // Save salary calculation (salary_calculations table)
+    let salaryCalculations = await hrStore.read('salary_calculations');
+
     // Remove any existing calculation for the same user and month
     salaryCalculations = salaryCalculations.filter(calc => 
       !(calc.userId === parseInt(userId) && calc.month === month)
@@ -780,7 +772,7 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
     salaryCalculations.push(salaryCalculation);
     
     // Save the calculations
-    await fs.writeFile(salaryFilePath, JSON.stringify(salaryCalculations, null, 2));
+    await hrStore.write('salary_calculations', salaryCalculations);
     
     res.json({ 
       success: true, 
@@ -797,19 +789,8 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
 // Admin endpoint to get stored salary calculations
 app.get('/api/attendance/admin/stored-salaries', verifyToken, requireAdmin, async (req, res) => {
   try {
-    const salaryDir = path.join(__dirname, '..', 'db', 'salary');
-    const salaryFilePath = path.join(salaryDir, 'calculations.json');
-    
-    let salaryCalculations = [];
-    
-    try {
-      const data = await fs.readFile(salaryFilePath, 'utf8');
-      salaryCalculations = JSON.parse(data);
-    } catch (error) {
-      // File doesn't exist yet, return empty array
-      salaryCalculations = [];
-    }
-    
+    const salaryCalculations = await hrStore.read('salary_calculations');
+
     // Sort by calculation date (newest first)
     salaryCalculations.sort((a, b) => new Date(b.calculatedAt) - new Date(a.calculatedAt));
     
@@ -833,21 +814,8 @@ app.post('/api/attendance/admin/salary-slip-visibility', verifyToken, requireAdm
       return res.status(400).json({ success: false, message: 'Missing required fields' });
     }
     
-    const visibilityDir = path.join(__dirname, '..', 'db', 'salary-visibility');
-    await fs.mkdir(visibilityDir, { recursive: true });
-    
-    const visibilityFilePath = path.join(visibilityDir, 'visibility.json');
-    
-    let visibilityData = {};
-    
-    try {
-      const data = await fs.readFile(visibilityFilePath, 'utf8');
-      visibilityData = JSON.parse(data);
-    } catch (error) {
-      // File doesn't exist yet, start with empty object
-      visibilityData = {};
-    }
-    
+    const visibilityData = await hrStore.read('salary_visibility');
+
     // Create a unique key for user-month combination
     const visibilityKey = `${userId}_${month}`;
     
@@ -865,7 +833,7 @@ app.post('/api/attendance/admin/salary-slip-visibility', verifyToken, requireAdm
     }
     
     // Save the updated visibility data
-    await fs.writeFile(visibilityFilePath, JSON.stringify(visibilityData, null, 2));
+    await hrStore.write('salary_visibility', visibilityData);
     
     res.json({ 
       success: true, 
@@ -901,19 +869,8 @@ app.post('/api/attendance/user/visible-salary-slip', verifyToken, async (req, re
     }
     
     // Check if salary slip is visible for this user and month
-    const visibilityDir = path.join(__dirname, '..', 'db', 'salary-visibility');
-    const visibilityFilePath = path.join(visibilityDir, 'visibility.json');
-    
-    let visibilityData = {};
-    
-    try {
-      const data = await fs.readFile(visibilityFilePath, 'utf8');
-      visibilityData = JSON.parse(data);
-    } catch (error) {
-      // File doesn't exist, no salary slips are visible
-      return res.json({ success: true, salarySlip: null });
-    }
-    
+    const visibilityData = await hrStore.read('salary_visibility');
+
     const visibilityKey = `${userId}_${month}`;
     
     if (!visibilityData[visibilityKey] || !visibilityData[visibilityKey].isVisible) {
@@ -921,18 +878,8 @@ app.post('/api/attendance/user/visible-salary-slip', verifyToken, async (req, re
     }
     
     // Fetch the actual salary slip data
-    const salaryDir = path.join(__dirname, '..', 'db', 'salary');
-    const salaryFilePath = path.join(salaryDir, 'calculations.json');
-    
-    let salaryCalculations = [];
-    
-    try {
-      const data = await fs.readFile(salaryFilePath, 'utf8');
-      salaryCalculations = JSON.parse(data);
-    } catch (error) {
-      return res.json({ success: true, salarySlip: null });
-    }
-    
+    const salaryCalculations = await hrStore.read('salary_calculations');
+
     // Find the salary slip for this user and month
     const salarySlip = salaryCalculations.find(salary => 
       salary.userId === userId && salary.month === month
@@ -952,20 +899,9 @@ app.post('/api/attendance/user/visible-salary-slip', verifyToken, async (req, re
 // Admin endpoint to get all salary slip visibility states
 app.get('/api/attendance/admin/salary-slip-visibility', verifyToken, requireAdmin, async (req, res) => {
   try {
-    const visibilityDir = path.join(__dirname, '..', 'db', 'salary-visibility');
-    const visibilityFilePath = path.join(visibilityDir, 'visibility.json');
-    
-    let visibilityData = {};
-    
-    try {
-      const data = await fs.readFile(visibilityFilePath, 'utf8');
-      visibilityData = JSON.parse(data);
-    } catch (error) {
-      // File doesn't exist yet, return empty object
-      visibilityData = {};
-    }
-    
-    res.json({ 
+    const visibilityData = await hrStore.read('salary_visibility');
+
+    res.json({
       success: true, 
       visibilityData: visibilityData
     });
@@ -979,7 +915,6 @@ app.get('/api/attendance/admin/salary-slip-visibility', verifyToken, requireAdmi
 // ─── Attendance settings, leave requests and backfill ─────────────────────────
 const ATT_DIR = path.join(__dirname, '..', 'db', 'attendance');
 const SETTINGS_FILE = path.join(ATT_DIR, 'settings.json');
-const LEAVES_FILE = path.join(ATT_DIR, 'leaves.json');
 const USERS_FILE = path.join(__dirname, '..', 'db', 'users.json');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LEAVE_TYPES = ['casual', 'sick', 'other'];
@@ -1077,7 +1012,7 @@ app.put('/api/attendance/admin/settings', verifyToken, requireAdmin, async (req,
 app.get('/api/attendance/my-settings', verifyToken, async (req, res) => {
   try {
     const settings = await loadSettings();
-    const leaves = (await readJsonFile(LEAVES_FILE, []))
+    const leaves = (await hrStore.read('leaves'))
       .filter(l => Number(l.userId) === Number(req.user.userId))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     res.json({
@@ -1115,7 +1050,7 @@ app.post('/api/attendance/leave/apply', verifyToken, async (req, res) => {
     const user = await findUser(req.user.userId);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const leaves = await readJsonFile(LEAVES_FILE, []);
+    const leaves = await hrStore.read('leaves');
     const overlap = leaves.find(l =>
       Number(l.userId) === Number(user.id) &&
       (l.status === 'pending' || l.status === 'approved') &&
@@ -1141,7 +1076,7 @@ app.post('/api/attendance/leave/apply', verifyToken, async (req, res) => {
       createdAt: new Date().toISOString()
     };
     leaves.push(leave);
-    await writeJsonFile(LEAVES_FILE, leaves);
+    await hrStore.write('leaves', leaves);
 
     try {
       sendNotificationToAdmins({
@@ -1164,7 +1099,7 @@ app.post('/api/attendance/leave/apply', verifyToken, async (req, res) => {
 app.post('/api/attendance/leave/cancel', verifyToken, async (req, res) => {
   try {
     const { id } = req.body || {};
-    const leaves = await readJsonFile(LEAVES_FILE, []);
+    const leaves = await hrStore.read('leaves');
     const leave = leaves.find(l => l.id === id && Number(l.userId) === Number(req.user.userId));
     if (!leave) return res.status(404).json({ success: false, message: 'Leave request not found' });
     if (leave.status !== 'pending') {
@@ -1172,7 +1107,7 @@ app.post('/api/attendance/leave/cancel', verifyToken, async (req, res) => {
     }
     leave.status = 'cancelled';
     leave.decidedAt = new Date().toISOString();
-    await writeJsonFile(LEAVES_FILE, leaves);
+    await hrStore.write('leaves', leaves);
     res.json({ success: true, leave });
   } catch (error) {
     console.error('Error cancelling leave:', error);
@@ -1185,7 +1120,7 @@ app.post('/api/attendance/leave/cancel', verifyToken, async (req, res) => {
 app.get('/api/attendance/admin/leaves', verifyToken, requireAdmin, async (req, res) => {
   try {
     const { status = 'all', fromDate, toDate } = req.query;
-    let leaves = await readJsonFile(LEAVES_FILE, []);
+    let leaves = await hrStore.read('leaves');
     if (status !== 'all') leaves = leaves.filter(l => l.status === status);
     if (isValidDate(fromDate) && isValidDate(toDate)) {
       leaves = leaves.filter(l => l.fromDate <= toDate && l.toDate >= fromDate);
@@ -1205,7 +1140,7 @@ app.post('/api/attendance/admin/leaves/decide', verifyToken, requireAdmin, async
     if (!['approved', 'rejected'].includes(decision)) {
       return res.status(400).json({ success: false, message: 'Decision must be approved or rejected' });
     }
-    const leaves = await readJsonFile(LEAVES_FILE, []);
+    const leaves = await hrStore.read('leaves');
     const leave = leaves.find(l => l.id === id);
     if (!leave) return res.status(404).json({ success: false, message: 'Leave request not found' });
     if (leave.status === 'cancelled') {
@@ -1217,7 +1152,7 @@ app.post('/api/attendance/admin/leaves/decide', verifyToken, requireAdmin, async
     leave.decidedByName = admin ? admin.name : '';
     leave.decidedAt = new Date().toISOString();
     leave.adminNote = typeof adminNote === 'string' ? adminNote.trim().slice(0, 500) : '';
-    await writeJsonFile(LEAVES_FILE, leaves);
+    await hrStore.write('leaves', leaves);
 
     sendNotificationToUsers([leave.userId], {
       title: `Leave ${decision === 'approved' ? 'Approved' : 'Rejected'}`,

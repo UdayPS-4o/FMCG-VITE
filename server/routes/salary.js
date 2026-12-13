@@ -10,7 +10,8 @@
 // - Advances are taken from the oldest unpaid month first.
 // - A month is unpaid until admin pays its settlement here.
 //
-// Data lives in server/db/salary/*.json next to the existing calculations.json.
+// Salary data lives in SQLite tables (see utils/hrStore.js); attendance settings
+// and users are still JSON files.
 const express = require('express');
 const router = express.Router();
 const fs = require('fs').promises;
@@ -19,19 +20,20 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const payouts = require('./payouts');
 const attendanceStore = require('../utils/attendanceStore');
+const hrStore = require('../utils/hrStore');
 const { sendNotificationToAdmins, sendNotificationToUsers } = require('./push');
 require('dotenv').config();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
 const DB = path.join(__dirname, '..', 'db');
-const SAL = path.join(DB, 'salary');
+// Salary entries are hrStore table names; the others are file paths
 const FILES = {
-  config: path.join(SAL, 'config.json'),
-  profiles: path.join(SAL, 'profiles.json'),
-  accounts: path.join(SAL, 'accounts.json'),
-  requests: path.join(SAL, 'requests.json'),
-  settlements: path.join(SAL, 'settlements.json'),
-  calculations: path.join(SAL, 'calculations.json'),
+  config: 'salary_config',
+  profiles: 'salary_profiles',
+  accounts: 'salary_accounts',
+  requests: 'salary_requests',
+  settlements: 'salary_settlements',
+  calculations: 'salary_calculations',
   attSettings: path.join(DB, 'attendance', 'settings.json'),
   users: path.join(DB, 'users.json'),
 };
@@ -42,6 +44,7 @@ const MAX_ACCOUNTS = 3;
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 const readJson = async (file, fallback) => {
+  if (hrStore.isCollection(file)) return hrStore.read(file, fallback);
   try {
     return JSON.parse(await fs.readFile(file, 'utf8'));
   } catch (e) {
@@ -50,6 +53,7 @@ const readJson = async (file, fallback) => {
   }
 };
 const writeJson = async (file, data) => {
+  if (hrStore.isCollection(file)) return hrStore.write(file, data);
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data, null, 2));

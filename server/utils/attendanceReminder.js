@@ -5,6 +5,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { sendNotificationToUsers } = require('../routes/push');
 const attendanceStore = require('./attendanceStore');
+const hrStore = require('./hrStore');
 
 const REMINDER_HOUR = 12;
 const REMINDER_MINUTE = 45;
@@ -14,7 +15,6 @@ const REMINDER_DEADLINE_MINUTES = 13 * 60;
 const USERS_PATH = path.join(__dirname, '..', 'db', 'users.json');
 const STATE_PATH = path.join(__dirname, '..', 'db', 'attendance', 'reminder_state.json');
 const SETTINGS_PATH = path.join(__dirname, '..', 'db', 'attendance', 'settings.json');
-const LEAVES_PATH = path.join(__dirname, '..', 'db', 'attendance', 'leaves.json');
 
 // { date: 'YYYY-MM-DD', minutes: minutes since midnight } in IST
 const nowIST = () => {
@@ -37,7 +37,7 @@ const sendAttendanceReminders = async (date) => {
   const users = await readJson(USERS_PATH, []);
 
   const settings = await readJson(SETTINGS_PATH, {});
-  const leaves = await readJson(LEAVES_PATH, []);
+  const leaves = await hrStore.read('leaves');
   const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
 
   const markedIds = new Set((await attendanceStore.userIdsOn(date)).map(Number));
