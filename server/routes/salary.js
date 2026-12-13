@@ -18,6 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const payouts = require('./payouts');
+const attendanceStore = require('../utils/attendanceStore');
 const { sendNotificationToAdmins, sendNotificationToUsers } = require('./push');
 require('dotenv').config();
 
@@ -31,7 +32,6 @@ const FILES = {
   requests: path.join(SAL, 'requests.json'),
   settlements: path.join(SAL, 'settlements.json'),
   calculations: path.join(SAL, 'calculations.json'),
-  records: path.join(DB, 'attendance', 'records.json'),
   attSettings: path.join(DB, 'attendance', 'settings.json'),
   users: path.join(DB, 'users.json'),
 };
@@ -56,20 +56,8 @@ const writeJson = async (file, data) => {
   await fs.rename(tmp, file);
 };
 
-// records.json holds selfies and is large: re-parse only when it changes
-let recordsCache = { mtime: 0, data: [] };
-const readRecords = async () => {
-  try {
-    const st = await fs.stat(FILES.records);
-    if (st.mtimeMs !== recordsCache.mtime) {
-      recordsCache = { mtime: st.mtimeMs, data: JSON.parse(await fs.readFile(FILES.records, 'utf8')) };
-    }
-    return recordsCache.data;
-  } catch (e) {
-    if (e.code === 'ENOENT') return [];
-    throw e;
-  }
-};
+// Attendance records (SQLite). Salary only needs userId/date/status, so selfies are not loaded.
+const readRecords = () => attendanceStore.find({}, { withSelfie: false });
 
 // One writer at a time so two clicks can't both pay out of the same balance
 let lockChain = Promise.resolve();

@@ -6,6 +6,9 @@ const jwt = require('jsonwebtoken');
 const { ensureDirectoryExistence } = require('./utilities');
 const { sendNotificationToAdmins, sendNotificationToUsers } = require('./push');
 const locationStore = require('./locationStore');
+const attendanceStore = require('../utils/attendanceStore');
+// Open the DB (and do the one-time records.json import) at boot, not on the first request
+attendanceStore.init().catch(() => {});
 
 require('dotenv').config();
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
@@ -178,68 +181,6 @@ app.post('/api/attendance/mark', verifyToken, async (req, res) => {
     
     console.log('✅ VALIDATION PASSED - All required fields present');
 
-    // Check if attendance already marked for today
-    const attendanceDir = path.join(__dirname, '..', 'db', 'attendance');
-    const attendanceFilePath = path.join(attendanceDir, 'records.json');
-    
-    console.log('📁 Checking attendance directory:', attendanceDir);
-    
-    // Ensure directory exists
-    try {
-      await ensureDirectoryExistence(attendanceDir);
-      console.log('✅ Attendance directory ensured');
-    } catch (error) {
-      console.log('❌ Failed to ensure attendance directory:', error.message);
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to access attendance storage',
-        error: error.message
-      });
-    }
-    
-    let attendanceRecords = [];
-    
-    try {
-      console.log('📖 Reading attendance records from:', attendanceFilePath);
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      attendanceRecords = JSON.parse(data);
-      console.log('✅ Successfully loaded', attendanceRecords.length, 'existing attendance records');
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        console.log('📝 Attendance file does not exist, starting with empty array');
-        attendanceRecords = [];
-      } else {
-        console.log('❌ Failed to read attendance records:', error.message);
-        return res.status(500).json({
-          success: false,
-          message: 'Failed to read attendance records',
-          error: error.message
-        });
-      }
-    }
-
-    // Check if user already marked attendance for this date
-    console.log('🔍 Checking for existing attendance record for user', userId, 'on date', date);
-    const existingRecord = attendanceRecords.find(record => 
-      Number(record.userId) === Number(userId) && record.date === date
-    );
-
-    if (existingRecord) {
-      console.log('❌ DUPLICATE ATTENDANCE - User already marked attendance for today');
-      console.log('  Existing record:', JSON.stringify(existingRecord, null, 2));
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Attendance already marked for today',
-        existingRecord: {
-          id: existingRecord.id,
-          time: existingRecord.time,
-          status: existingRecord.status
-        }
-      });
-    }
-    
-    console.log('✅ No existing attendance found - proceeding with new record');
-
     // Create attendance record
     const attendanceRecord = {
       id,
@@ -267,13 +208,25 @@ app.post('/api/attendance/mark', verifyToken, async (req, res) => {
       selfieDataLength: attendanceRecord.selfieData ? attendanceRecord.selfieData.length : 0
     }, null, 2));
 
-    attendanceRecords.push(attendanceRecord);
-
-    // Save to file
+    // Save, unless the user already marked attendance for this date (checked atomically)
     try {
-      console.log('💾 Saving attendance records to file...');
-      await fs.writeFile(attendanceFilePath, JSON.stringify(attendanceRecords, null, 2));
-      console.log('✅ Attendance records saved successfully');
+      console.log('💾 Saving attendance record...');
+      const result = await attendanceStore.addIfNoneForDay(attendanceRecord);
+      if (!result.inserted) {
+        const existingRecord = result.existing;
+        console.log('❌ DUPLICATE ATTENDANCE - User already marked attendance for today');
+        console.log('  Existing record:', JSON.stringify(existingRecord, null, 2));
+        return res.status(400).json({
+          success: false,
+          message: 'Attendance already marked for today',
+          existingRecord: {
+            id: existingRecord.id,
+            time: existingRecord.time,
+            status: existingRecord.status
+          }
+        });
+      }
+      console.log('✅ Attendance record saved successfully');
     } catch (error) {
       console.log('❌ Failed to save attendance records:', error.message);
       return res.status(500).json({
@@ -376,21 +329,8 @@ app.post('/api/attendance/check-today', verifyToken, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Unauthorized' });
     }
 
-    const attendanceFilePath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      const attendanceRecords = JSON.parse(data);
-      
-      const hasMarked = attendanceRecords.some(record => 
-        record.userId === userId && record.date === date
-      );
-      
-      res.status(200).json({ success: true, hasMarked });
-    } catch (error) {
-      // File doesn't exist, so no attendance marked
-      res.status(200).json({ success: true, hasMarked: false });
-    }
+    const hasMarked = await attendanceStore.hasRecord(userId, date);
+    res.status(200).json({ success: true, hasMarked });
   } catch (error) {
     console.error('Error checking today attendance:', error);
     res.status(500).json({ success: false, message: 'Failed to check attendance' });
@@ -407,31 +347,13 @@ app.post('/api/attendance/history', verifyToken, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Unauthorized' });
     }
 
-    const attendanceFilePath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      const attendanceRecords = JSON.parse(data);
-      
-      // Filter records for the specific user and month/year
-      const filteredRecords = attendanceRecords.filter(record => {
-        if (record.userId !== userId) return false;
-        
-        const recordDate = new Date(record.date);
-        const recordMonth = (recordDate.getMonth() + 1).toString().padStart(2, '0');
-        const recordYear = recordDate.getFullYear().toString();
-        
-        return recordMonth === month && recordYear === year;
-      });
-      
-      // Sort by date (newest first)
-      filteredRecords.sort((a, b) => new Date(b.date) - new Date(a.date));
-      
-      res.status(200).json({ success: true, records: filteredRecords });
-    } catch (error) {
-      // File doesn't exist, return empty array
-      res.status(200).json({ success: true, records: [] });
-    }
+    // Records for the specific user and month/year
+    const filteredRecords = await attendanceStore.find({ userId, month: `${year}-${month}` });
+
+    // Sort by date (newest first)
+    filteredRecords.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    res.status(200).json({ success: true, records: filteredRecords });
   } catch (error) {
     console.error('Error fetching attendance history:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch attendance history' });
@@ -443,34 +365,23 @@ app.post('/api/attendance/admin/records', verifyToken, requireAdmin, async (req,
   try {
     const { date, userId } = req.body;
     
-    const attendanceFilePath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      const attendanceRecords = JSON.parse(data);
-      
-      let filteredRecords = attendanceRecords;
-      
-      // Filter records for the specific date range
-      if (req.body.fromDate && req.body.toDate) {
-        filteredRecords = filteredRecords.filter(record => record.date >= req.body.fromDate && record.date <= req.body.toDate);
-      } else if (date) {
-        // Fallback for single date compatibility
-        filteredRecords = filteredRecords.filter(record => record.date === date);
-      }
-      
-      if (userId) {
-        filteredRecords = filteredRecords.filter(record => record.userId === parseInt(userId));
-      }
-      
-      // Sort by time
-      filteredRecords.sort((a, b) => a.time.localeCompare(b.time));
-      
-      res.status(200).json({ success: true, records: filteredRecords });
-    } catch (error) {
-      // File doesn't exist, return empty array
-      res.status(200).json({ success: true, records: [] });
+    const filters = {};
+    // Filter records for the specific date range
+    if (req.body.fromDate && req.body.toDate) {
+      filters.fromDate = req.body.fromDate;
+      filters.toDate = req.body.toDate;
+    } else if (date) {
+      // Fallback for single date compatibility
+      filters.date = date;
     }
+    if (userId) filters.userId = parseInt(userId);
+
+    const filteredRecords = await attendanceStore.find(filters);
+
+    // Sort by time
+    filteredRecords.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+
+    res.status(200).json({ success: true, records: filteredRecords });
   } catch (error) {
     console.error('Error fetching admin attendance records:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch attendance records' });
@@ -486,28 +397,14 @@ app.post('/api/attendance/admin/user-history', verifyToken, requireAdmin, async 
       return res.status(400).json({ success: false, message: 'Missing required parameters' });
     }
 
-    const attendanceFilePath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      const attendanceRecords = JSON.parse(data);
-      
-      const filteredRecords = attendanceRecords.filter(record => {
-        if (record.userId !== parseInt(userId)) return false;
-        
-        const recordDate = new Date(record.date);
-        const recordMonth = (recordDate.getMonth() + 1).toString().padStart(2, '0');
-        const recordYear = recordDate.getFullYear().toString();
-        
-        return recordMonth === month.toString().padStart(2, '0') && recordYear === year.toString();
-      });
-      
-      filteredRecords.sort((a, b) => new Date(b.date) - new Date(a.date));
-      
-      res.status(200).json({ success: true, records: filteredRecords });
-    } catch (error) {
-      res.status(200).json({ success: true, records: [] });
-    }
+    const filteredRecords = await attendanceStore.find({
+      userId: parseInt(userId),
+      month: `${year}-${month.toString().padStart(2, '0')}`
+    });
+
+    filteredRecords.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    res.status(200).json({ success: true, records: filteredRecords });
   } catch (error) {
     console.error('Error fetching admin user history:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch attendance history' });
@@ -517,8 +414,6 @@ app.post('/api/attendance/admin/user-history', verifyToken, requireAdmin, async 
 // Admin: Get all user locations
 app.get('/api/attendance/admin/locations', verifyToken, requireAdmin, async (req, res) => {
   try {
-    const attendanceFilePath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
-
     // Current live positions (a position saved at check-in shows as "Check-in Only")
     const liveLocations = locationStore.getCurrentLocations()
       .map(l => (l.source === 'checkin' ? { ...l, source: 'attendance-checkin' } : l));
@@ -538,10 +433,9 @@ app.get('/api/attendance/admin/locations', verifyToken, requireAdmin, async (req
 
     let todayAttendance = [];
     try {
-      const attData = await fs.readFile(attendanceFilePath, 'utf8');
-      const allRecords = JSON.parse(attData);
-      todayAttendance = allRecords.filter(r => r.date === todayIST && r.status === 'present');
+      todayAttendance = await attendanceStore.find({ date: todayIST, status: 'present' }, { withSelfie: false });
     } catch (error) {
+      console.error('Error loading today\'s attendance for locations:', error);
       todayAttendance = [];
     }
 
@@ -678,37 +572,20 @@ app.post('/api/attendance/admin/update-status', verifyToken, requireAdmin, async
       return res.status(400).json({ success: false, message: 'Invalid status. Must be present, absent, or half_day' });
     }
     
-    const attendanceDir = path.join(__dirname, '..', 'db', 'attendance');
-    const attendanceFilePath = path.join(attendanceDir, 'records.json');
-    
-    let attendanceRecords = [];
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      attendanceRecords = JSON.parse(data);
-    } catch (error) {
-      return res.status(404).json({ success: false, message: 'No attendance records found' });
-    }
-    
-    // Find and update the record
-    const recordIndex = attendanceRecords.findIndex(record => record.id === recordId);
-    
-    if (recordIndex === -1) {
+    const updatedRecord = await attendanceStore.update(recordId, {
+      status: newStatus,
+      lastModified: new Date().toISOString(),
+      modifiedBy: req.user.userId
+    });
+
+    if (!updatedRecord) {
       return res.status(404).json({ success: false, message: 'Attendance record not found' });
     }
-    
-    // Update the status
-    attendanceRecords[recordIndex].status = newStatus;
-    attendanceRecords[recordIndex].lastModified = new Date().toISOString();
-    attendanceRecords[recordIndex].modifiedBy = req.user.userId;
-    
-    // Save the updated records
-    await fs.writeFile(attendanceFilePath, JSON.stringify(attendanceRecords, null, 2));
-    
-    res.json({ 
-      success: true, 
+
+    res.json({
+      success: true,
       message: 'Attendance status updated successfully',
-      updatedRecord: attendanceRecords[recordIndex]
+      updatedRecord
     });
     
   } catch (error) {
@@ -729,22 +606,9 @@ app.post('/api/attendance/admin/calculate-salary', verifyToken, requireAdmin, as
       });
     }
     
-    const attendanceDir = path.join(__dirname, '..', 'db', 'attendance');
-    const attendanceFilePath = path.join(attendanceDir, 'records.json');
-    
-    let attendanceRecords = [];
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      attendanceRecords = JSON.parse(data);
-    } catch (error) {
-      return res.status(404).json({ success: false, message: 'No attendance records found' });
-    }
-    
-    // Filter records for the specific user and month
-    const userRecords = attendanceRecords.filter(record => 
-      record.userId === parseInt(userId) && record.date.startsWith(month)
-    );
+    // Records for the specific user and month
+    const userRecords = (await attendanceStore.find({ userId: parseInt(userId) }, { withSelfie: false }))
+      .filter(record => record.date.startsWith(month));
     
     // Calculate attendance statistics
     const presentDays = userRecords.filter(record => record.status === 'present').length;
@@ -1116,7 +980,6 @@ app.get('/api/attendance/admin/salary-slip-visibility', verifyToken, requireAdmi
 const ATT_DIR = path.join(__dirname, '..', 'db', 'attendance');
 const SETTINGS_FILE = path.join(ATT_DIR, 'settings.json');
 const LEAVES_FILE = path.join(ATT_DIR, 'leaves.json');
-const RECORDS_FILE = path.join(ATT_DIR, 'records.json');
 const USERS_FILE = path.join(__dirname, '..', 'db', 'users.json');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LEAVE_TYPES = ['casual', 'sick', 'other'];
@@ -1407,10 +1270,7 @@ app.post('/api/attendance/admin/backfill', verifyToken, requireAdmin, async (req
     const adminUser = await findUser(req.user.userId);
     const { weeklyOffDays } = userSettings(await loadSettings(), userId);
 
-    const attendanceRecords = await readJsonFile(RECORDS_FILE, []);
-    const existingDates = new Set(
-      attendanceRecords.filter(r => Number(r.userId) === Number(userId)).map(r => r.date)
-    );
+    const existingDates = await attendanceStore.datesForUser(userId);
 
     const h = Number(timeMatch[1]);
     const m = timeMatch[2];
@@ -1440,7 +1300,6 @@ app.post('/api/attendance/admin/backfill', verifyToken, requireAdmin, async (req
         note: cleanNote,
         timestamp: new Date().toISOString()
       };
-      attendanceRecords.push(record);
       created.push(record);
     });
 
@@ -1451,7 +1310,7 @@ app.post('/api/attendance/admin/backfill', verifyToken, requireAdmin, async (req
       return res.status(409).json({ success: false, message: reason, skipped });
     }
 
-    await writeJsonFile(RECORDS_FILE, attendanceRecords);
+    await attendanceStore.addMany(created);
     console.log(`📝 Attendance backfilled: user ${userId} (${targetUser.name}) ${created.map(r => r.date).join(', ')} ${status} by admin ${req.user.userId}`);
     res.json({
       success: true,
@@ -1475,31 +1334,12 @@ app.delete('/api/attendance/admin/delete-record', verifyToken, requireAdmin, asy
       return res.status(400).json({ success: false, message: 'Record ID is required' });
     }
     
-    const attendanceDir = path.join(__dirname, '..', 'db', 'attendance');
-    const attendanceFilePath = path.join(attendanceDir, 'records.json');
-    
-    let attendanceRecords = [];
-    
-    try {
-      const data = await fs.readFile(attendanceFilePath, 'utf8');
-      attendanceRecords = JSON.parse(data);
-    } catch (error) {
-      return res.status(404).json({ success: false, message: 'No attendance records found' });
-    }
-    
-    // Find the record to delete
-    const recordIndex = attendanceRecords.findIndex(record => record.id === recordId);
-    
-    if (recordIndex === -1) {
+    const deletedRecord = await attendanceStore.remove(recordId);
+
+    if (!deletedRecord) {
       return res.status(404).json({ success: false, message: 'Attendance record not found' });
     }
-    
-    // Remove the record
-    const deletedRecord = attendanceRecords.splice(recordIndex, 1)[0];
-    
-    // Save the updated records
-    await fs.writeFile(attendanceFilePath, JSON.stringify(attendanceRecords, null, 2));
-    
+
     res.json({ 
       success: true, 
       message: 'Attendance record deleted successfully',
@@ -1746,45 +1586,33 @@ app.post('/api/docs/get', verifyToken, async (req, res) => {
 });
 
 // Latest attendance selfie per salesman code, used as avatars in the database tables.
-// records.json is large, so the map is cached and only rebuilt when the attendance or users file changes.
-let smAvatarCache = { key: null, avatars: {} };
-
 app.get('/api/attendance/sm-avatars', verifyToken, async (req, res) => {
   try {
-    const recordsPath = path.join(__dirname, '..', 'db', 'attendance', 'records.json');
     const usersPath = path.join(__dirname, '..', 'db', 'users.json');
-    const [recordsStat, usersStat] = await Promise.all([
-      fs.stat(recordsPath).catch(() => null),
-      fs.stat(usersPath).catch(() => null),
-    ]);
-    if (!recordsStat || !usersStat) {
+    const users = await readJsonFile(usersPath, null);
+    if (!Array.isArray(users)) {
       return res.status(200).json({ success: true, avatars: {} });
     }
+    const smCodeByUserId = new Map();
+    users.forEach(u => { if (u.smCode) smCodeByUserId.set(String(u.id), String(u.smCode)); });
 
-    const cacheKey = `${recordsStat.mtimeMs}-${usersStat.mtimeMs}`;
-    if (smAvatarCache.key !== cacheKey) {
-      const users = JSON.parse(await fs.readFile(usersPath, 'utf8'));
-      const smCodeByUserId = new Map();
-      users.forEach(u => { if (u.smCode) smCodeByUserId.set(String(u.id), String(u.smCode)); });
+    // Record ids look like `${userId}_${timestamp}` — use the timestamp to find the latest selfie.
+    // Only the winning rows' selfies are loaded.
+    const latestByUser = new Map();
+    (await attendanceStore.selfieIndex()).forEach(r => {
+      if (!smCodeByUserId.has(String(r.userId))) return;
+      const ts = Number(String(r.id || '').split('_')[1]) || Date.parse(r.date) || 0;
+      const current = latestByUser.get(String(r.userId));
+      if (!current || ts > current.ts) latestByUser.set(String(r.userId), { ts, seq: r.seq });
+    });
+    const selfies = await attendanceStore.selfiesBySeq([...latestByUser.values()].map(v => v.seq));
 
-      const records = JSON.parse(await fs.readFile(recordsPath, 'utf8'));
-      // Record ids look like `${userId}_${timestamp}` — use the timestamp to find the latest selfie
-      const latestByUser = new Map();
-      (Array.isArray(records) ? records : []).forEach(r => {
-        if (!r || !r.selfieData || !smCodeByUserId.has(String(r.userId))) return;
-        const ts = Number(String(r.id || '').split('_')[1]) || Date.parse(r.date) || 0;
-        const current = latestByUser.get(String(r.userId));
-        if (!current || ts > current.ts) latestByUser.set(String(r.userId), { ts, selfie: r.selfieData });
-      });
+    const avatars = {};
+    latestByUser.forEach((value, userId) => {
+      avatars[smCodeByUserId.get(userId)] = selfies.get(value.seq);
+    });
 
-      const avatars = {};
-      latestByUser.forEach((value, userId) => {
-        avatars[smCodeByUserId.get(userId)] = value.selfie;
-      });
-      smAvatarCache = { key: cacheKey, avatars };
-    }
-
-    res.status(200).json({ success: true, avatars: smAvatarCache.avatars });
+    res.status(200).json({ success: true, avatars });
   } catch (error) {
     console.error('Error loading salesman avatars:', error);
     res.status(500).json({ success: false, message: 'Failed to load salesman avatars' });
