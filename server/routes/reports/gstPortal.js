@@ -283,7 +283,7 @@ const sendPack = (res, pack, extra = {}) => {
   if (pack.tokenExpired) return expired(res, pack.message);
   res.status(pack.ok ? 200 : 502).json({ ...pack, ...extra });
 };
-const modulesOf = (m = {}) => ({ b2b: m.b2b !== false, b2cs: m.b2cs !== false, cdnr: m.cdnr !== false, hsn: m.hsn !== false, doc: m.doc !== false });
+const modulesOf = (m = {}) => ({ b2b: m.b2b !== false, b2cs: m.b2cs !== false, cdnr: m.cdnr !== false, exempt: m.exempt !== false, hsn: m.hsn !== false, doc: m.doc !== false });
 
 // preview of the JSON that "Save" will upload
 router.post('/gst/gstr1/build', handle(async (req, res) => {

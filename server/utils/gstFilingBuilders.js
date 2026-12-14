@@ -158,6 +158,25 @@ async function buildHsn() {
   return { items: hsn, missing: !b2b && !b2c ? 'hsn(b2b).csv / hsn(b2c).csv' : undefined };
 }
 
+// Table 8 (nil rated / exempted / non-GST) from exempt.csv: Description, Nil Rated, Exempted, Non-GST Supplies
+async function buildNil() {
+  const csv = await readCsv('exempt.csv');
+  if (!csv) return { items: [], missing: 'exempt.csv' };
+  const out = [];
+  for (const r of csv) {
+    const d = (r[0] || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (!d || d === 'description') continue;
+    const inter = d.startsWith('inter') && !d.startsWith('intra');
+    const unreg = /un\w*registered|unegistered|unreg/.test(d) || d.includes('consumer');
+    const nil_amt = money(r[1]);
+    const expt_amt = money(r[2]);
+    const ngsup_amt = money(r[3]);
+    if (!nil_amt && !expt_amt && !ngsup_amt) continue;
+    out.push({ sply_ty: `${inter ? 'INTR' : 'INTRA'}${unreg ? 'B2C' : 'B2B'}`, expt_amt, nil_amt, ngsup_amt });
+  }
+  return { items: out };
+}
+
 async function buildGstr1Payload({ gstin, fp, modules }) {
   const own = gstin.slice(0, 2);
   const payload = { gstin, fp };
@@ -175,6 +194,12 @@ async function buildGstr1Payload({ gstin, fp, modules }) {
   if (modules.b2b) take('b2b', await buildB2B(own));
   if (modules.b2cs) take('b2cs', await buildB2CS(own));
   if (modules.cdnr) take('cdnr', await buildCDNR(own));
+  if (modules.exempt) {
+    const n = await buildNil();
+    if (n.missing) missing.push(n.missing);
+    counts.nil = n.items.length;
+    if (n.items.length) payload.nil = { inv: n.items };
+  }
   if (modules.hsn) take('hsn', await buildHsn());
   if (modules.doc) {
     const d = await buildDoc();

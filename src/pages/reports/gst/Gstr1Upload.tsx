@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { downloadText, errMsg, fmtNum, gstApi, isValidPeriod, notifyError, notifySuccess, previousPeriod } from './gstApi';
 
-type Modules = { b2b: boolean; b2cs: boolean; cdnr: boolean; hsn: boolean; doc: boolean };
+type Modules = { b2b: boolean; b2cs: boolean; cdnr: boolean; exempt: boolean; hsn: boolean; doc: boolean };
 interface SecSum {
   sec_nm: string;
   ttl_rec?: number; ttl_val?: number; ttl_tax?: number; ttl_igst?: number; ttl_cgst?: number; ttl_sgst?: number; ttl_cess?: number;
@@ -13,6 +13,7 @@ const SUMMARY_TABS: { key: string; label: string; test: (s: string) => boolean }
   { key: 'b2b', label: 'B2B', test: (s) => s === 'B2B' || s === 'B2BA' },
   { key: 'b2cs', label: 'B2CS', test: (s) => s === 'B2CS' || s === 'B2CSA' },
   { key: 'cdnr', label: 'CDNR', test: (s) => s === 'CDNR' || s === 'CDNRA' },
+  { key: 'nil', label: 'Exempt', test: (s) => s === 'NIL' || s.startsWith('EXP') },
   { key: 'hsn', label: 'HSN / DOC', test: (s) => s.startsWith('HSN') || s.includes('DOC') },
 ];
 
@@ -24,7 +25,7 @@ const Btn: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: str
 // RETSAVE → RETSUM / RETSTATUS → RETNEWPTF (proceed to file) → RETSUBMIT → RETFILE (EVC), plus RESET.
 const Gstr1Upload: React.FC = () => {
   const [fp, setFp] = useState(previousPeriod());
-  const [modules, setModules] = useState<Modules>({ b2b: true, b2cs: true, cdnr: true, hsn: true, doc: true });
+  const [modules, setModules] = useState<Modules>({ b2b: true, b2cs: true, cdnr: true, exempt: true, hsn: true, doc: true });
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('Ready…');
   const setError = (m: string) => notifyError(m);
@@ -159,7 +160,7 @@ const Gstr1Upload: React.FC = () => {
           separate “Submit” step for GSTR-1 — Proceed to File replaces it.
         </p>
         <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          Reads B2B.CSV, B2CS.CSV, CDNR.CSV, DOC.CSV, hsn(b2b).csv and hsn(b2c).csv from the server's GST CSV folder.
+          Reads B2B.CSV, B2CS.CSV, CDNR.CSV, EXEMPT.CSV, DOC.CSV, hsn(b2b).csv and hsn(b2c).csv from the server's GST CSV folder.
         </p>
 
         <div className="mt-3 text-sm font-semibold text-blue-700 dark:text-blue-400">{busy ? `${busy}…` : status}</div>
