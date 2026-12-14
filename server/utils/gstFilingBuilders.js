@@ -55,7 +55,7 @@ async function buildB2B(ownState) {
   return { items: out, gross };
 }
 
-async function buildB2CS(ownState) {
+async function buildB2CS(ownState, skipNil = false) {
   const csv = await readCsv('b2cs.csv');
   if (!csv) return { items: [], gross: 0, missing: 'b2cs.csv' };
   // Type, POS, rate, applicable %, txval, cess, e-commerce gstin
@@ -66,6 +66,8 @@ async function buildB2CS(ownState) {
     if (!typ || /^type$/i.test(typ)) continue;
     const pos = r[1].slice(0, 2);
     const rate = num(r[2]);
+    // 0% sales go in the nil table (exempt.csv) when that module is on, so don't report them twice
+    if (skipNil && rate === 0) continue;
     const txval = num(r[4]);
     const csamt = num(r[5]);
     gross += txval;
@@ -192,7 +194,7 @@ async function buildGstr1Payload({ gstin, fp, modules }) {
     gross += res.gross || 0;
   };
   if (modules.b2b) take('b2b', await buildB2B(own));
-  if (modules.b2cs) take('b2cs', await buildB2CS(own));
+  if (modules.b2cs) take('b2cs', await buildB2CS(own, !!modules.exempt));
   if (modules.cdnr) take('cdnr', await buildCDNR(own));
   if (modules.exempt) {
     const n = await buildNil();
