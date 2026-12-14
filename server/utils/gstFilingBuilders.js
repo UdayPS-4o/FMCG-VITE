@@ -16,8 +16,8 @@ const rchrgOf = (v) => {
 };
 const itmDet = (txval, rate, t, csamt) => {
   const det = { txval: money(txval), rt: money(rate) };
-  if (t.iamt > 0) det.iamt = t.iamt;
-  if (t.camt > 0) { det.camt = t.camt; det.samt = t.samt; }
+  // portal needs the tax heads for the supply type even at 0% (RET191301)
+  if (t.intra) { det.camt = t.camt; det.samt = t.samt; } else det.iamt = t.iamt;
   det.csamt = money(csamt);
   return det;
 };
@@ -71,9 +71,8 @@ async function buildB2CS(ownState) {
     gross += txval;
     const t = taxSplit(txval, rate, pos, ownState);
     const item = { sply_ty: t.intra ? 'INTRA' : 'INTER', rt: money(rate), typ, pos, txval: money(txval) };
-    if (t.iamt > 0) item.iamt = t.iamt;
-    if (t.camt > 0) { item.camt = t.camt; item.samt = t.samt; }
-    if (csamt > 0) item.csamt = money(csamt);
+    if (t.intra) { item.camt = t.camt; item.samt = t.samt; } else item.iamt = t.iamt;
+    item.csamt = money(csamt);
     out.push(item);
   }
   return { items: out, gross };
