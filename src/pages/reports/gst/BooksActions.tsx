@@ -695,11 +695,63 @@ export const JournalDraftsPanel: React.FC<{ refreshKey: number; masters: BooksMa
         <label className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
           <input type="checkbox" checked={showPosted} onChange={(e) => setShowPosted(e.target.checked)} /> show recently posted
         </label>
-        <button onClick={post} disabled={busy || !drafts.some((d) => selected.has(d.id))} className="ml-auto rounded bg-indigo-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">
+        <button onClick={post} disabled={busy || !drafts.some((d) => selected.has(d.id))} className="w-full sm:ml-auto sm:w-auto rounded bg-indigo-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">
           {busy ? 'Posting…' : `Post selected to books (${drafts.filter((d) => selected.has(d.id)).length})`}
         </button>
       </div>
-      <div className="overflow-x-auto">
+      {/* Mobile: one card per journal */}
+      <div className="space-y-2 md:hidden">
+        {drafts.length > 0 && (
+          <label className="flex items-center gap-2 px-1 text-xs text-gray-600 dark:text-gray-300">
+            <input
+              type="checkbox"
+              checked={drafts.every((d) => selected.has(d.id))}
+              onChange={(e) => setSelected(e.target.checked ? new Set(drafts.map((d) => d.id)) : new Set())}
+            />
+            Select all drafts
+          </label>
+        )}
+        {rows.map((j) => {
+          const dr = sideTotal(j.lines, 'DR');
+          const cr = sideTotal(j.lines, 'CR');
+          const unbalanced = Math.abs(dr - cr) >= 0.005;
+          return (
+            <div key={j.id} className="rounded-md border border-gray-200 bg-white p-3 text-sm shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
+              <div className="flex items-start gap-2">
+                {j.status === 'draft' && <input type="checkbox" className="mt-1" checked={selected.has(j.id)} onChange={() => toggle(j.id)} />}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="break-all font-semibold">{j.invoice.number}</span>
+                    {j.status === 'posted'
+                      ? <span className="shrink-0 rounded-full bg-green-100 px-2 text-xs font-semibold text-green-800">Posted {j.vr}</span>
+                      : <span className="shrink-0 rounded-full bg-amber-100 px-2 text-xs font-semibold text-amber-800">Draft</span>}
+                  </div>
+                  <div className="mt-0.5 text-xs text-gray-600 dark:text-gray-300" title={j.supplier.gstin}>
+                    {j.supplier.code} · {j.supplier.name || accName(j.supplier.code)}
+                  </div>
+                  <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                    Inv {j.invoice.date} · Entry {j.entryDate}
+                  </div>
+                </div>
+              </div>
+              <dl className="mt-2 space-y-1 rounded bg-gray-50 p-2 text-xs dark:bg-gray-900/40">
+                <div className="flex gap-2"><dt className="w-8 shrink-0 font-semibold text-gray-500">Dr</dt><dd className="break-words">{sideText(j, 'DR')}</dd></div>
+                <div className="flex gap-2"><dt className="w-8 shrink-0 font-semibold text-gray-500">Cr</dt><dd className="break-words">{sideText(j, 'CR')}</dd></div>
+              </dl>
+              <div className="mt-2 flex items-center justify-between">
+                <span className={`tabular-nums font-semibold ${unbalanced ? 'text-red-600' : ''}`}>₹ {fmtNum(dr)}</span>
+                {j.status === 'draft' && (
+                  <div className="flex gap-4">
+                    <button onClick={() => setEditing(j)} disabled={!masters} className="text-sm text-blue-600 hover:underline disabled:opacity-50">Edit</button>
+                    <button onClick={() => remove(j.id)} className="text-sm text-red-600 hover:underline">Delete</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="hidden overflow-x-auto md:block">
         <table className="min-w-full text-sm">
           <thead className="bg-gray-100 dark:bg-gray-700">
             <tr>

@@ -605,7 +605,7 @@ const PartyLedger: React.FC = () => {
       </div>
 
       {reportData.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 p-4 rounded shadow">
+        <div className="bg-white dark:bg-gray-800 p-3 sm:p-4 rounded shadow">
           <div className="flex justify-end mb-4 space-x-2">
             <button
               onClick={handlePrint}
@@ -615,7 +615,7 @@ const PartyLedger: React.FC = () => {
             </button>
           </div>
 
-          <div ref={printRef} className="p-4">
+          <div ref={printRef} className="p-0 sm:p-4">
             <div className="text-center mb-4">
               <h2 className="text-xl font-bold text-gray-900 dark:text-white">Party Ledger Report</h2>
               <p className="text-gray-700 dark:text-gray-300">
@@ -626,7 +626,54 @@ const PartyLedger: React.FC = () => {
               </p>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Phone: one card per entry (print keeps the table) */}
+            <div className="md:hidden print:hidden">
+              <div className="mb-3 grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="rounded-lg bg-gray-50 p-2 dark:bg-gray-700">
+                  <div className="text-gray-500 dark:text-gray-400">Total CR</div>
+                  <div className="font-semibold tabular-nums text-green-700 dark:text-green-400">{formatCurrency(totals.totalCredit)}</div>
+                </div>
+                <div className="rounded-lg bg-gray-50 p-2 dark:bg-gray-700">
+                  <div className="text-gray-500 dark:text-gray-400">Total DR</div>
+                  <div className="font-semibold tabular-nums text-red-700 dark:text-red-400">{formatCurrency(totals.totalDebit)}</div>
+                </div>
+                <div className="rounded-lg bg-blue-50 p-2 dark:bg-blue-900/30">
+                  <div className="text-gray-500 dark:text-gray-400">Closing</div>
+                  <div className="font-semibold tabular-nums text-gray-900 dark:text-white">
+                    {formatCurrency(reportData[reportData.length - 1]?.balance || 0)} {reportData[reportData.length - 1]?.balanceType || 'CR'}
+                  </div>
+                </div>
+              </div>
+              <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+                {reportData.map((item, index) => (
+                  <li key={index} className={`px-3 py-2.5 text-sm ${item.isOpeningBalance ? 'bg-gray-50 dark:bg-gray-700' : ''}`}>
+                    {item.isOpeningBalance ? (
+                      <div className="flex items-center justify-between font-semibold text-gray-900 dark:text-white">
+                        <span>Opening Balance</span>
+                        <span className="tabular-nums">{formatCurrency(item.balance)} {item.balanceType}</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+                          <span>
+                            {item.date}
+                            {item.book && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">{item.book}</span>}
+                          </span>
+                          <span className="tabular-nums">Bal {formatCurrency(item.balance)} {item.balanceType}</span>
+                        </div>
+                        <div className="mt-1 flex items-start justify-between gap-3">
+                          <span className="min-w-0 break-words text-gray-900 dark:text-gray-100">{item.narration}</span>
+                          {item.cr > 0 && <span className="shrink-0 font-semibold tabular-nums text-green-700 dark:text-green-400">{formatCurrency(item.cr)} Cr</span>}
+                          {item.dr > 0 && <span className="shrink-0 font-semibold tabular-nums text-red-700 dark:text-red-400">{formatCurrency(item.dr)} Dr</span>}
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="hidden overflow-x-auto md:block print:block">
               <table className="min-w-full bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600">
                 <thead>
                   <tr className="bg-gray-100 dark:bg-gray-700">
