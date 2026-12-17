@@ -1807,7 +1807,8 @@ router.post('/admin/product-image', requireAdminJwtAuth, async (req, res) => {
             const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
             const data = Buffer.from(matches[2], 'base64');
             const filename = `prod_${productCode.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}.${ext}`;
-            const uploadDir = path.join(__dirname, '../../../public/uploads');
+            // Same folder express.static serves (server/public), like push.js / promotions.js
+            const uploadDir = path.join(__dirname, '../../public/uploads');
             await ensureDirectoryExistence(path.join(uploadDir, filename));
             await fs.writeFile(path.join(uploadDir, filename), data);
             finalUrl = `/uploads/${filename}`;

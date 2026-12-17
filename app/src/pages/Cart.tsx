@@ -202,10 +202,10 @@ const Cart = () => {
                             <div className="w-20 h-20 bg-gray-50 rounded-xl flex-shrink-0 flex items-center justify-center overflow-hidden border border-gray-50">
                                 {item.product.image_url ? (
                                     <img 
-                                        src={item.product.image_url} 
-                                        alt={item.product.PRODUCT} 
+                                        src={getImageUrl(item.product.image_url)}
+                                        alt={item.product.PRODUCT}
                                         className="w-full h-full object-contain p-1 cursor-pointer"
-                                        onClick={() => setEnlargedImage(item.product.image_url || null)}
+                                        onClick={() => setEnlargedImage(item.product.image_url ? getImageUrl(item.product.image_url) : null)}
                                     />
                                 ) : (
                                     <svg className="w-8 h-8 text-gray-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
