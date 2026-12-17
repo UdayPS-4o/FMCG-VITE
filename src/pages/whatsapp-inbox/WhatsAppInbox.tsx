@@ -936,6 +936,18 @@ export default function WhatsAppInbox() {
     if (activePhone) { fetchMessages(activePhone); setReplyTo(null); setReactions({}); }
   }, [activePhone, fetchMessages]);
 
+  // Opened from a push notification: /whatsapp-inbox?phone=XXXXXXXXXX[&reply=1]
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const phone = (params.get('phone') || '').replace(/\D/g, '').slice(-10);
+    if (!phone) return;
+    setActivePhone(phone);
+    const wantsReply = params.get('reply') === '1';
+    // Clean the URL so a refresh doesn't keep re-opening this chat
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    if (wantsReply) setTimeout(() => inputRef.current?.focus(), 600);
+  }, []);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeThread?.messages]);

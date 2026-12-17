@@ -489,11 +489,16 @@ const deliverToTokens = async (rows, payload, label) => {
 // the approve URL, and tells sw.js not to show the "Approve" action.
 const toUserPayload = (payload, notificationType) => {
     const typeInfo = NOTIFICATION_TYPES[notificationType] || {};
+    const origUrl = payload.data && payload.data.url;
+    // Keep a deep link that already points into the user's page
+    // (e.g. /whatsapp-inbox?phone=…), otherwise send them to that page.
+    const keepUrl = typeInfo.userUrl && typeof origUrl === 'string' &&
+        (origUrl === typeInfo.userUrl || origUrl.startsWith(typeInfo.userUrl + '?'));
     return {
         ...payload,
         data: {
             ...(payload.data || {}),
-            url: typeInfo.userUrl || '/',
+            url: keepUrl ? origUrl : (typeInfo.userUrl || '/'),
             noApprove: true
         }
     };

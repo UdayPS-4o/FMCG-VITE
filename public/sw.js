@@ -26,8 +26,19 @@ self.addEventListener('push', event => {
     }
 
     const { title, message, url } = payload;
+    const isWhatsApp = !!(payload.data && payload.data.kind === 'whatsapp');
     // Notifications sent to non-admin users carry noApprove: no Approve button
-    const canApprove = !(payload.data && String(payload.data.noApprove) === 'true');
+    const canApprove = !isWhatsApp && !(payload.data && String(payload.data.noApprove) === 'true');
+
+    let actions = [];
+    if (isWhatsApp) {
+        actions = [
+            { action: 'reply', title: 'Reply' },
+            { action: 'open', title: 'Open chat' }
+        ];
+    } else if (canApprove) {
+        actions = [{ action: 'approve', title: 'Approve', icon: '/icons/approve-icon.svg' }];
+    }
 
     const options = {
         body: message,
@@ -36,20 +47,39 @@ self.addEventListener('push', event => {
         data: payload.data || { url: url || '/' },
         requireInteraction: true,
         vibrate: [200, 100, 200],
-        actions: canApprove ? [
-            {
-                action: 'approve',
-                title: 'Approve',
-                icon: '/icons/approve-icon.svg'
-            }
-        ] : []
+        actions
     };
+    // Big picture preview (Android / desktop Chrome; iOS ignores it)
+    if (payload.image) options.image = payload.image;
+    // One notification per WhatsApp chat: a new message replaces the old one
+    if (isWhatsApp && payload.data.phone) {
+        options.tag = 'wa-' + String(payload.data.phone).replace(/\D/g, '').slice(-10);
+        options.renotify = true;
+    }
 
     event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', event => {
     event.notification.close();
+
+    const nData = event.notification.data || {};
+    if (nData.kind === 'whatsapp') {
+        // Body tap / "Open chat" open the chat; "Reply" also focuses the message box
+        let target = nData.url || '/whatsapp-inbox';
+        if (event.action === 'reply') target += (target.includes('?') ? '&' : '?') + 'reply=1';
+        const abs = new URL(target, self.location.origin).href;
+        event.waitUntil(
+            clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+                const win = list.find(c => new URL(c.url).origin === self.location.origin);
+                if (win && 'navigate' in win) {
+                    return win.navigate(abs).then(c => (c || win).focus()).catch(() => clients.openWindow(abs));
+                }
+                return clients.openWindow(abs);
+            })
+        );
+        return;
+    }
 
     if (event.action === 'approve') {
         const urlToOpen = event.notification.data.url;

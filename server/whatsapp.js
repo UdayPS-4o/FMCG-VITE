@@ -658,7 +658,8 @@ app.post('/webhook', (req, res) => {
           ? `🔘 ${reply.title}`
           : 'Interactive reply';
       } else if (msgType === 'image') {
-        preview = '📷 Image';
+        const caption = payload?.messages?.image?.caption;
+        preview = caption ? `📷 ${caption}` : '📷 Image';
       } else if (msgType === 'document') {
         preview = '📄 Document';
       } else if (msgType === 'audio') {
@@ -673,13 +674,20 @@ app.post('/webhook', (req, res) => {
         ? ` (+${String(senderPhone).replace(/\D/g, '')})`
         : '';
 
+      // Photo shown inside the notification (Android / desktop Chrome)
+      const imageLink = msgType === 'image' ? payload?.messages?.image?.url : null;
+      const phone10 = String(senderPhone).replace(/\D/g, '').slice(-10);
+
       _sendNotificationToAdmins({
         title: `💬 WhatsApp: ${senderName}${phoneDisplay}`,
         message: preview || 'New message received',
+        image: imageLink && /^https?:\/\//i.test(imageLink) ? imageLink : undefined,
         data: {
-          url: '/whatsapp-inbox',
+          url: phone10 ? `/whatsapp-inbox?phone=${phone10}` : '/whatsapp-inbox',
           endpoint: 'whatsapp-inbox',
           phone: senderPhone,
+          kind: 'whatsapp',      // sw.js: show Reply / Open chat
+          noApprove: true,       // sw.js: never show Approve on chat messages
         }
       }, 'whatsapp');
     }
