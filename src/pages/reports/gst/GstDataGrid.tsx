@@ -131,6 +131,11 @@ const GstDataGrid: React.FC<Props> = ({ columns, rows, exportName, emptyText }) 
   const pageRows = filtered.slice(page * PAGE, page * PAGE + PAGE);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
   const problems = filtered.filter(isProblem).length;
+  // number of distinct parties (CTINs) — only for grids that have a CTIN column
+  const hasCtin = columns.some((c) => c.key === 'CTIN');
+  const countParties = (list: Row[]) => new Set(list.map((r) => cellText(r.CTIN).trim()).filter(Boolean)).size;
+  const parties = useMemo(() => (hasCtin ? countParties(filtered) : 0), [hasCtin, filtered]);
+  const totalParties = useMemo(() => (hasCtin ? countParties(rows) : 0), [hasCtin, rows]);
 
   const exportCsv = () => {
     const esc = (v: unknown) => {
@@ -146,6 +151,11 @@ const GstDataGrid: React.FC<Props> = ({ columns, rows, exportName, emptyText }) 
       <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
         <span className="text-gray-600 dark:text-gray-300">
           {filtered.length} of {rows.length} rows
+          {hasCtin && (
+            <span className="ml-2 font-semibold text-blue-700 dark:text-blue-300">
+              · {parties === totalParties ? `${parties} parties` : `${parties} of ${totalParties} parties`}
+            </span>
+          )}
           {problems > 0 && <span className="ml-2 font-semibold text-red-600">· {problems} mismatched</span>}
         </span>
         {activeFilters > 0 && (
