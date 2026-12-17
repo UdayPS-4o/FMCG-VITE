@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
 import constants from '../../constants';
+import BrandAutoPanel from './BrandAutoPanel';
 
 const resolveImageUrl = (url: string) =>
   url.startsWith('http') || url.startsWith('data:') ? url : `${constants.baseURL}${url}`;
@@ -36,7 +37,7 @@ const IMAGE_SOURCES: { id: ImageSource; label: string }[] = [
 ];
 
 const AppListings: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'products'|'brands'>('products');
+  const [activeTab, setActiveTab] = useState<'products'|'brands'|'auto'>('products');
   const [products, setProducts] = useState<Product[]>([]);
   const [allBrands, setAllBrands] = useState<CustomBrand[]>([]);
   const [loading, setLoading] = useState(false);
@@ -397,6 +398,12 @@ const AppListings: React.FC = () => {
           >
             Brands Directory
           </button>
+          <button
+            onClick={() => setActiveTab('auto')}
+            className={`px-4 py-2 rounded-md text-sm font-bold transition-colors ${activeTab === 'auto' ? 'bg-white dark:bg-gray-700 text-brand-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+          >
+            Auto Brands
+          </button>
         </div>
       </div>
 
@@ -655,6 +662,10 @@ const AppListings: React.FC = () => {
       )}
 
       </>
+      )}
+
+      {activeTab === 'auto' && (
+        <BrandAutoPanel allBrands={allBrands} onChanged={fetchData} />
       )}
 
       {/* Brands Tab */}

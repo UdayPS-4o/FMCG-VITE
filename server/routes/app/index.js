@@ -28,6 +28,7 @@ const jwt = require('jsonwebtoken');
 const { getDbfData, ensureDirectoryExistence } = require('../utilities');
 const appDb = require('../../db/app/appDb');
 const { readDbf, dbfPath } = require('../../utils/dbfTable');
+const brandAuto = require('../../utils/brandAutoAssign');
 
 const BCRYPT_ROUNDS = 10;
 const TEMP_PASSWORD = '1234';
@@ -71,6 +72,10 @@ appDb.initDb().then(() => {
     // Clean up stale sessions periodically
     appDb.deleteExpiredSessions().catch(console.error);
     setInterval(() => appDb.deleteExpiredSessions().catch(console.error), 60 * 60 * 1000);
+    // Brand auto-allocation: once shortly after start, then daily (new SKUs are
+    // also picked up when the product cache sees PMPL change).
+    brandAuto.scheduleBrandAutoAssign({ delayMs: 2 * 60 * 1000, force: true });
+    setInterval(() => brandAuto.scheduleBrandAutoAssign({ delayMs: 0, force: true }), 24 * 60 * 60 * 1000);
 }).catch(console.error);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -770,6 +775,7 @@ async function getEnrichedProducts() {
     _productBrandMapCache = productBrandMap;
     await _snapshotMtimes();
     console.log(`[app/products] Cache ready: ${jsonData.length} in-stock products`);
+    brandAuto.scheduleBrandAutoAssign(); // runs only if PMPL itself changed
     return { jsonData, productBrandMap };
 }
 
@@ -2371,6 +2377,80 @@ router.put('/admin/products/:code/meta', async (req, res) => {
     } catch (err) {
         console.error('[app/admin/products/:code/meta]', err);
         res.status(500).json({ error: 'Failed to update product meta' });
+    }
+});
+
+// ── Brand auto-allocation ─────────────────────────────────────────────────────
+
+/**
+ * GET /api/app/admin/brand-auto
+ * Last run summary + the review list (suggested / unknown / recently applied).
+ */
+router.get('/admin/brand-auto', requireAdminJwtAuth, async (req, res) => {
+    try {
+        const rows = await appDb.getBrandAutoLog();
+        res.json({
+            running: brandAuto.isBrandAutoRunning(),
+            lastRun: brandAuto.getLastBrandAutoRun(),
+            searchEnabled: !!process.env.SERPER_API_KEY,
+            rows,
+        });
+    } catch (err) {
+        console.error('[app/admin/brand-auto]', err);
+        res.status(500).json({ error: 'Failed to load brand auto-allocation' });
+    }
+});
+
+/**
+ * POST /api/app/admin/brand-auto/run   body: { dryRun?: boolean }
+ * Runs the job now. dryRun returns what it would do without saving (and
+ * without the web search step).
+ */
+router.post('/admin/brand-auto/run', requireAdminJwtAuth, async (req, res) => {
+    try {
+        const dryRun = !!(req.body && req.body.dryRun);
+        // Preview skips the web search step so it never spends search credits
+        const summary = await brandAuto.runBrandAutoAssign(dryRun ? { apply: false, search: false } : {});
+        res.json(dryRun ? summary : { ...summary, rows: undefined });
+    } catch (err) {
+        console.error('[app/admin/brand-auto/run]', err);
+        res.status(500).json({ error: 'Brand auto-allocation failed: ' + err.message });
+    }
+});
+
+/**
+ * POST /api/app/admin/brand-auto/:code/approve   body: { brand_code?: string }
+ * Accepts the suggested brand (or the one given) for a product.
+ */
+router.post('/admin/brand-auto/:code/approve', requireAdminJwtAuth, async (req, res) => {
+    try {
+        const code = req.params.code;
+        let brand_code = req.body && req.body.brand_code;
+        if (!brand_code) {
+            const row = (await appDb.getBrandAutoLog()).find(r => r.product_code === code);
+            brand_code = row && row.brand_code;
+        }
+        if (!brand_code) return res.status(400).json({ error: 'No brand to apply' });
+        await appDb.upsertProductMeta(code, { brand_code });
+        await appDb.setBrandAutoStatus(code, 'applied', brand_code);
+        res.json({ success: true, brand_code });
+    } catch (err) {
+        console.error('[app/admin/brand-auto/approve]', err);
+        res.status(500).json({ error: 'Failed to apply brand' });
+    }
+});
+
+/**
+ * POST /api/app/admin/brand-auto/:code/reject
+ * Turns the suggestion down; the job will not suggest a brand for it again.
+ */
+router.post('/admin/brand-auto/:code/reject', requireAdminJwtAuth, async (req, res) => {
+    try {
+        await appDb.setBrandAutoStatus(req.params.code, 'rejected');
+        res.json({ success: true });
+    } catch (err) {
+        console.error('[app/admin/brand-auto/reject]', err);
+        res.status(500).json({ error: 'Failed to reject suggestion' });
     }
 });
 

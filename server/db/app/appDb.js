@@ -513,6 +513,87 @@ function updateProductMetaImage(product_code, image_url) {
     });
 }
 
+// ── Brand auto-allocation log ────────────────────────────────────────────────
+// One row per product the brand auto-allocation job has looked at.
+// status: applied (written to product_meta) | suggested (waiting for review)
+//         | unknown (nothing found) | rejected (admin turned the suggestion down)
+// searched_at: when the web search step last ran for it, so it is not repeated daily.
+
+let _brandAutoReady = null;
+function ensureBrandAutoTable() {
+    if (!_brandAutoReady) {
+        _brandAutoReady = new Promise((resolve, reject) => {
+            getDb().run(
+                `CREATE TABLE IF NOT EXISTS brand_auto_log (
+                    product_code TEXT PRIMARY KEY,
+                    product_name TEXT,
+                    brand_code   TEXT,
+                    method       TEXT,
+                    status       TEXT NOT NULL,
+                    detail       TEXT,
+                    searched_at  TEXT,
+                    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+                )`,
+                (err) => (err ? reject(err) : resolve())
+            );
+        }).catch((err) => { _brandAutoReady = null; throw err; });
+    }
+    return _brandAutoReady;
+}
+
+async function getBrandAutoLog() {
+    await ensureBrandAutoTable();
+    return new Promise((resolve, reject) => {
+        getDb().all(`SELECT * FROM brand_auto_log ORDER BY updated_at DESC`, [], (err, rows) =>
+            err ? reject(err) : resolve(rows));
+    });
+}
+
+async function upsertBrandAutoLog(row) {
+    await ensureBrandAutoTable();
+    const { product_code, product_name, brand_code, method, status, detail, searched_at } = row;
+    return new Promise((resolve, reject) => {
+        getDb().run(
+            `INSERT INTO brand_auto_log (product_code, product_name, brand_code, method, status, detail, searched_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(product_code) DO UPDATE SET
+                 product_name = excluded.product_name,
+                 brand_code   = excluded.brand_code,
+                 method       = excluded.method,
+                 status       = excluded.status,
+                 detail       = excluded.detail,
+                 searched_at  = COALESCE(excluded.searched_at, searched_at),
+                 updated_at   = datetime('now')`,
+            [product_code, product_name || null, brand_code || null, method || null, status, detail || null, searched_at || null],
+            (err) => (err ? reject(err) : resolve(true))
+        );
+    });
+}
+
+async function setBrandAutoStatus(product_code, status, brand_code) {
+    await ensureBrandAutoTable();
+    return new Promise((resolve, reject) => {
+        getDb().run(
+            `UPDATE brand_auto_log SET status = ?, brand_code = COALESCE(?, brand_code), updated_at = datetime('now')
+             WHERE product_code = ?`,
+            [status, brand_code || null, product_code],
+            function (err) { return err ? reject(err) : resolve(this.changes > 0); }
+        );
+    });
+}
+
+async function deleteBrandAutoLog(product_codes) {
+    await ensureBrandAutoTable();
+    if (!product_codes || !product_codes.length) return 0;
+    return new Promise((resolve, reject) => {
+        getDb().run(
+            `DELETE FROM brand_auto_log WHERE product_code IN (${product_codes.map(() => '?').join(',')})`,
+            product_codes,
+            function (err) { return err ? reject(err) : resolve(this.changes); }
+        );
+    });
+}
+
 // ── Schemes ─────────────────────────────────────────────────────────────────
 
 function getAllSchemes() {
@@ -644,6 +725,11 @@ module.exports = {
     getAllProductMeta,
     upsertProductMeta,
     updateProductMetaImage,
+    // Brand auto-allocation
+    getBrandAutoLog,
+    upsertBrandAutoLog,
+    setBrandAutoStatus,
+    deleteBrandAutoLog,
     // Schemes
     getAllSchemes,
     getActiveBannerSchemes,
