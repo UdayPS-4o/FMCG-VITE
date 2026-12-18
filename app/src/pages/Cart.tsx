@@ -91,7 +91,15 @@ const Cart = () => {
             clearCart();
         } catch (error) {
             console.error(error);
-            alert(language === 'en' ? 'Failed to place order' : 'ऑर्डर करने में विफल');
+            const msg = error instanceof Error ? error.message : '';
+            if (msg === 'Invalid or expired session' || msg === 'No token provided') {
+                // StoreContext has already logged the user out; the cart is kept.
+                alert(language === 'en'
+                    ? 'Your session has expired. Please log in again — your cart is saved.'
+                    : 'आपका सत्र समाप्त हो गया है। कृपया फिर से लॉगिन करें — आपका कार्ट सुरक्षित है।');
+            } else {
+                alert(language === 'en' ? 'Failed to place order' : 'ऑर्डर करने में विफल');
+            }
         } finally {
             setLoading(false);
         }

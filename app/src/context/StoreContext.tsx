@@ -75,6 +75,34 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return (stored === 'en' || stored === 'hi') ? stored : 'en';
     });
 
+    // Session expiry: the user is "logged in" from localStorage alone, so a token the
+    // server no longer knows (expired / logged out from another device) made every
+    // protected call fail silently (e.g. "Failed to place order"). Watch app API
+    // responses and, on an invalid-session 401, drop the login (keep the cart) so
+    // ProtectedRoute sends the user to /login.
+    useEffect(() => {
+        const origFetch = window.fetch;
+        const SESSION_ERRORS = ['Invalid or expired session', 'No token provided'];
+        window.fetch = async (...args: Parameters<typeof fetch>) => {
+            const res = await origFetch(...args);
+            if (res.status === 401 && localStorage.getItem('app_token')) {
+                const url = typeof args[0] === 'string' ? args[0] : args[0] instanceof URL ? args[0].href : args[0].url;
+                if (url.includes('/api/app/')) {
+                    try {
+                        const body = await res.clone().json();
+                        if (SESSION_ERRORS.includes(body?.error)) {
+                            localStorage.removeItem('app_token');
+                            localStorage.removeItem('app_user');
+                            setUser(null);
+                        }
+                    } catch { /* non-JSON 401 — ignore */ }
+                }
+            }
+            return res;
+        };
+        return () => { window.fetch = origFetch; };
+    }, []);
+
     // Hydrate user from localStorage on mount + check for pending WA Commerce cart
     useEffect(() => {
         const storedUser = localStorage.getItem('app_user');
