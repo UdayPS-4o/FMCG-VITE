@@ -17,7 +17,9 @@ const ProductPage = () => {
     const [product, setProduct] = useState<Product | null>(null);
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
-    const [qty, setQty] = useState(1);
+    const [qty, setQty] = useState(1);        // pieces (UNIT_1)
+    const [boxQty, setBoxQty] = useState(0);  // cases (UNIT_2)
+    const qtySynced = useRef(false);
     const [addedToCart, setAddedToCart] = useState(false);
     const [imgError, setImgError] = useState(false);
 
@@ -140,10 +142,22 @@ const ProductPage = () => {
 
     const cartItem = product ? cart.find(i => i.product.CODE === product.CODE) : null;
 
+    // Start the steppers from what is already in the cart (once per product)
+    useEffect(() => {
+        if (!cartItem || qtySynced.current) return;
+        qtySynced.current = true;
+        setQty(cartItem.qtyPcs || 0);
+        setBoxQty(cartItem.qtyBoxes || 0);
+    }, [cartItem]);
+
     const handleAddToCart = () => {
         if (!product) return;
         if (!user) { setShowPhoneInput(true); return; }
-        addToCart(product, qty, 0);
+        const mult = parseFloat(product.MULT_F) || 1;
+        const caseAllowed = mult > 1 && !!product.UNIT_2 && product.UNIT_2.toUpperCase() !== (product.UNIT_1 || '').toUpperCase();
+        const boxes = caseAllowed ? boxQty : 0;
+        if (qty + boxes <= 0) return;
+        addToCart(product, qty, boxes);
         setAddedToCart(true);
         setTimeout(() => setAddedToCart(false), 2000);
     };
@@ -188,6 +202,10 @@ const ProductPage = () => {
     const inStock = (product.stock ?? 1) > 0;
     const imageUrl = product.image_url ? getImageUrl(product.image_url) : null;
     const conversion = parseFloat(product.MULT_F) || 1;
+    // Case option only when the item really has a bigger pack (e.g. 1 Box = 48 PCS)
+    const hasCase = conversion > 1 && !!product.UNIT_2 && product.UNIT_2.toUpperCase() !== (product.UNIT_1 || '').toUpperCase();
+    const totalPcs = qty + (hasCase ? boxQty * conversion : 0);
+    const totalAmount = totalPcs * price;
 
     const bannerVisible = !!waWelcome;
 
@@ -324,16 +342,37 @@ const ProductPage = () => {
             <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 px-4 py-3 space-y-2">
 
                 {user ? (
-                    /* Logged in: qty stepper + Add to Cart */
-                    <div className="flex gap-3">
-                        <div className="flex items-center bg-gray-100 rounded-xl px-2">
-                            <button onClick={() => setQty(q => Math.max(1, q - 1))} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">−</button>
-                            <span className="w-8 text-center text-sm font-semibold text-gray-800">{qty}</span>
-                            <button onClick={() => setQty(q => q + 1)} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">+</button>
+                    /* Logged in: Case + Pcs steppers + Add to Cart */
+                    <div className="space-y-2">
+                    <div className="flex gap-2">
+                        {hasCase && (
+                            <div className="flex-1 flex flex-col items-center bg-gray-100 rounded-xl px-2 py-1">
+                                <span className="text-[10px] font-semibold text-gray-500 uppercase">Case ({product.UNIT_2} = {conversion})</span>
+                                <div className="flex items-center">
+                                    <button onClick={() => setBoxQty(b => Math.max(0, b - 1))} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">−</button>
+                                    <span className="w-8 text-center text-sm font-semibold text-gray-800">{boxQty}</span>
+                                    <button onClick={() => setBoxQty(b => b + 1)} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">+</button>
+                                </div>
+                            </div>
+                        )}
+                        <div className="flex-1 flex flex-col items-center bg-gray-100 rounded-xl px-2 py-1">
+                            <span className="text-[10px] font-semibold text-gray-500 uppercase">{hasCase ? 'Pcs' : 'Qty'} ({product.UNIT_1 || 'PCS'})</span>
+                            <div className="flex items-center">
+                                <button onClick={() => setQty(q => Math.max(0, q - 1))} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">−</button>
+                                <span className="w-8 text-center text-sm font-semibold text-gray-800">{qty}</span>
+                                <button onClick={() => setQty(q => q + 1)} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">+</button>
+                            </div>
                         </div>
+                    </div>
+                    {hasCase && (
+                        <div className="text-center text-xs text-gray-500">
+                            Total: <span className="font-semibold text-gray-800">{totalPcs} {product.UNIT_1 || 'PCS'}</span> · ₹{totalAmount.toFixed(2)}
+                        </div>
+                    )}
+                    <div className="flex gap-3">
                         <button
                             onClick={handleAddToCart}
-                            disabled={!inStock}
+                            disabled={!inStock || totalPcs <= 0}
                             className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-all ${
                                 addedToCart ? 'bg-emerald-500 text-white scale-95'
                                 : cartItem ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -345,6 +384,7 @@ const ProductPage = () => {
                                 : cartItem ? <><ShoppingCart size={16} /> Update Cart</>
                                 : <><ShoppingCart size={16} /> Add to Cart</>}
                         </button>
+                    </div>
                     </div>
                 ) : showPhoneInput ? (
                     /* Phone entry flow */
