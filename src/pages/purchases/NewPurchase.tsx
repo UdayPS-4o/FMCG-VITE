@@ -108,6 +108,8 @@ const NewPurchase: React.FC = () => {
   // State for API-fetched data
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [cmplData, setCmplData] = useState<any[]>([]);
+  // Bumped after each OCR run; drives supplier/item matching against the latest CMPL/PMPL/itemmap
+  const [ocrMatchRun, setOcrMatchRun] = useState(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [pmplData, setPmplData] = useState<any[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -467,18 +469,21 @@ const NewPurchase: React.FC = () => {
     // Strip the stock badge suffix when displaying the selected value
     return opt?.label.replace(/ ●\d+$/, '') || '';
   };
-  const findSupplierByGstin = (gst: string) => {
-    if (!gst) return null;
-    const g = gst.trim().toUpperCase();
+  // Match an OCR'd supplier against CMPL: GSTIN first (normalized), then by name.
+  // Suppliers (CT* codes) are preferred over other parties sharing the same GSTIN/name.
+  const findSupplier = (gst: string, name?: string) => {
+    const normGst = (s: string) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const normName = (s: string) => String(s || '').toUpperCase().replace(/\([^)]*\)/g, ' ').replace(/[^A-Z0-9]/g, '');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rawArr: any[] = cmplData;
-    const match = rawArr.find(p => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const gstno = String((p as any).GSTNO || (p as any).GST || '').trim().toUpperCase();
-      return gstno && gstno === g;
-    });
-    if (match && match.C_CODE && match.C_NAME) return { C_CODE: String(match.C_CODE), C_NAME: String(match.C_NAME), GSTNO: String(match.GSTNO || match.GST || '') } as SupplierRecord;
-    return null;
+    const rawArr: any[] = (cmplData as any[]).filter(p => p && p.C_CODE && p.C_NAME);
+    const isSupplier = (p: { C_CODE?: unknown }) => String(p.C_CODE || '').toUpperCase().startsWith('CT');
+    const pick = (pred: (p: any) => boolean) => rawArr.find(p => isSupplier(p) && pred(p)) || rawArr.find(pred); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const g = normGst(gst);
+    const n = normName(name || '');
+    let match = g.length >= 15 ? pick(p => normGst(p.GSTNO || p.GST) === g) : undefined;
+    if (!match && n) match = pick(p => normName(p.C_NAME) === n);
+    if (!match) return null;
+    return { C_CODE: String(match.C_CODE), C_NAME: String(match.C_NAME), GSTNO: String(match.GSTNO || match.GST || '') } as SupplierRecord;
   };
   const handleItemSelection = (index: number, code: string) => {
     const data = pmplData;
@@ -684,16 +689,10 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
         if (parsed.supplier.name) setSupplierName(String(parsed.supplier.name));
         if (parsed.supplier.gstin) setGstin(String(parsed.supplier.gstin));
         if (parsed.supplier.state) setStateVal(String(parsed.supplier.state));
-        const autoSupp = findSupplierByGstin(String(parsed.supplier.gstin || ''));
-        if (autoSupp) {
-          setSelectedSupplier(autoSupp);
-          setSupplierName(String(autoSupp.C_NAME));
-          setSupplierCode(String(autoSupp.C_CODE));
-          setVendor(String(autoSupp.C_CODE));
-        } else {
-          setVendor('manual');
-          setSupplierCode('');
-        }
+        // Matching against CMPL happens in the post-OCR effect (fresh data, retries when masters load)
+        setSelectedSupplier(null);
+        setVendor('manual');
+        setSupplierCode('');
       }
       if (parsed?.invoice) {
         if (parsed.invoice.number) setInvoiceNo(String(parsed.invoice.number));
@@ -724,6 +723,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
       } else if (!parsed?.supplier && !parsed?.invoice) {
         alert('Unable to parse OCR result.');
       }
+      if (parsed) setOcrMatchRun(n => n + 1);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OCR request failed.';
       alert(msg);
@@ -746,6 +746,37 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
     const opts = [{ value: 'manual', label: 'Enter Manually' }, ...arr.map((p) => ({ value: String(p.C_CODE), label: `(${String(p.C_CODE)}) - ${String(p.C_NAME)}` }))];
     setVendorOptions(opts);
   }, [cmplData]);
+
+  // After OCR (and again whenever master data / learned mappings load), map the bill's
+  // supplier to CMPL and its unmatched rows to PMPL. Runs here rather than inside the OCR
+  // handler because that async handler only sees the data from the render it started in.
+  useEffect(() => {
+    if (!ocrMatchRun) return;
+    if (!supplierCode.trim() && (gstin.trim() || supplierName.trim())) {
+      const s = findSupplier(gstin, supplierName);
+      if (s) {
+        setSelectedSupplier(s);
+        setSupplierName(s.C_NAME);
+        setSupplierCode(s.C_CODE);
+        setVendor(s.C_CODE);
+        if (s.GSTNO) setGstin(s.GSTNO);
+      }
+    }
+    setItems(prev => {
+      let changed = false;
+      const next = prev.map(row => {
+        // Only OCR rows the user hasn't touched or mapped yet
+        if (row.itemCode || !row.originalDescription || row.description !== row.originalDescription) return row;
+        const code = resolveItemCode(row.originalDescription, row.mrp);
+        if (!code) return row;
+        changed = true;
+        const meta = getPmplMetaByCode(code);
+        return { ...row, itemCode: code, hsn: meta.hsn || row.hsn, gstPercent: meta.gstPercent || row.gstPercent, gstCode: meta.gstCode || row.gstCode };
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ocrMatchRun, cmplData, pmplData, itemMap]);
 
   useEffect(() => {
     // Fetch from API for up-to-date list
@@ -929,6 +960,106 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
+  };
+
+  // Drag & drop: a PDF/image dropped anywhere on the page is scanned like an uploaded file.
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dropFileRef = useRef<(file: File) => void>(() => {});
+  dropFileRef.current = (file: File) => {
+    if (isProcessing) return;
+    setSelectedFileName(file.name);
+    void extractItemsFromFile(file);
+  };
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+    const isInvoiceFile = (f: File) => f.type === 'application/pdf' || f.type.startsWith('image/') || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
+    const onEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      setIsDragOver(true);
+    };
+    const onOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setIsDragOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); // keep the browser from opening the PDF and losing the form
+      depth = 0;
+      setIsDragOver(false);
+      const file = Array.from(e.dataTransfer?.files || []).find(isInvoiceFile);
+      if (file) dropFileRef.current(file);
+      else alert('Please drop a PDF or image of the invoice.');
+    };
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('dragleave', onLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
+
+  const openNewItemModal = (index: number, row: ItemRow) => {
+    setNewItemRowIndex(index);
+    setNewItemName(row.description);
+    setNewItemHSN(row.hsn);
+    setNewItemPack('');
+    setNewItemCompany('');
+    setNewItemCodeAllocated('');
+    setNewItemGSTCode('');
+    setNewItemGSTPercent('');
+    setShowNewItemModal(true);
+  };
+
+  // GST Group cell: read-only for mapped items, selectable for new items. Shared by table and mobile cards.
+  const renderGstGroupField = (row: ItemRow, index: number, id: string, widthClass: string) => {
+    const g = row.gstCode ? gstGroupOptions.find(o => o.value === row.gstCode) : undefined;
+    const overlayText = row.gstCode ? (row.itemCode ? (g ? g.value : row.gstCode) : (g ? `${g.tax}%` : '')) : null;
+    const hideUnderlying = row.gstCode ? 'text-transparent dark:text-transparent' : '';
+    return (
+      <div className={`relative ${widthClass}`}>
+        {overlayText !== null && (
+          <div className="absolute inset-0 flex items-center px-3 text-sm text-gray-900 dark:text-white bg-transparent pointer-events-none z-10">
+            {overlayText}
+          </div>
+        )}
+        {row.itemCode ? (
+          <Input
+            id={id}
+            label="GST Group"
+            value={row.gstCode || row.gstPercent}
+            onChange={(e) => updateItem(index, 'gstPercent', e.target.value)}
+            variant="outlined"
+            disabled
+            className={`w-full ${hideUnderlying}`}
+          />
+        ) : (
+          <Select
+            options={gstGroupOptions.map(o => ({ value: o.value, label: o.label }))}
+            value={row.gstCode || ''}
+            onChange={(val: string) => {
+              const opt = gstGroupOptions.find(o => o.value === val);
+              const tax = opt ? String(opt.tax) : '';
+              setItems(prev => prev.map((r, i) => i === index ? { ...r, gstCode: val, gstPercent: tax } : r));
+            }}
+            className={`w-full ${hideUnderlying}`}
+            placeholder="Select"
+          />
+        )}
+      </div>
+    );
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1170,26 +1301,26 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
       <PageBreadcrumb pageTitle="New Purchase Entry" />
 
       <div className="container mx-auto px-0 py-2 md:px-4">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 mb-4">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 mb-4 px-3 md:px-0">
           <div className="flex items-center gap-2">
             <button onClick={() => navigate('/purchases')} className="p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300">
               <ChevronLeftIcon className="w-5 h-5" />
             </button>
             <div>
-              <h2 className="text-2xl font-semibold text-gray-800 dark:text-white">New Purchase Entry</h2>
+              <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 dark:text-white">New Purchase Entry</h2>
               <p className="text-sm text-gray-600 dark:text-gray-400">OCR Assisted Purchase Recording</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2 items-center w-full lg:w-auto">
             <input ref={fileInputRef} type="file" accept="application/pdf,image/*" className="hidden" onChange={handleFileSelected} />
-            <div className="flex items-center gap-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg px-2 py-1">
+            <div className="flex items-center gap-2 w-full sm:w-auto bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg px-2 py-1">
               <input
                 type="text"
                 value={isApiKeyEditing ? tempKey : maskedApiKey}
                 onChange={(e) => setTempKey(e.target.value)}
                 disabled={!isApiKeyEditing}
                 placeholder="Set Gemini API key"
-                className="w-[220px] bg-transparent text-sm outline-none text-gray-700 dark:text-gray-300"
+                className="flex-1 min-w-0 sm:flex-none sm:w-[220px] bg-transparent text-sm outline-none text-gray-700 dark:text-gray-300"
               />
               <button
                 onClick={() => {
@@ -1227,14 +1358,28 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
             <div className="hidden sm:block rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 px-3 py-2 text-sm max-w-[300px] truncate">
               {selectedFileName || 'No file selected'}
             </div>
-            <button onClick={handleUploadClick} disabled={isProcessing} className="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 px-4 py-2 text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16v16H4z" /><path d="M8 8h8v8H8z" /></svg>
-              {isProcessing ? 'Processing…' : 'Upload Invoice (OCR)'}
+            <button
+              onClick={handleUploadClick}
+              disabled={isProcessing}
+              title="Click to choose, or drag & drop a PDF/image anywhere on the page"
+              className={`flex-1 sm:flex-none justify-center inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${isDragOver && !isProcessing
+                ? 'bg-blue-50 dark:bg-blue-900/40 border-2 border-dashed border-blue-500 text-blue-700 dark:text-blue-300'
+                : 'bg-white dark:bg-gray-800 border border-dashed border-gray-400 dark:border-gray-600 text-gray-700 dark:text-gray-300'}`}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+              {isProcessing ? 'Processing…' : isDragOver ? 'Drop to scan' : 'Upload / Drop Invoice (OCR)'}
             </button>
+            {isDragOver && !isProcessing && (
+              <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-blue-500/10 border-4 border-dashed border-blue-500">
+                <div className="rounded-xl bg-white dark:bg-gray-800 px-6 py-4 text-lg font-semibold text-blue-700 dark:text-blue-300 shadow-lg">
+                  Drop the invoice PDF to scan it
+                </div>
+              </div>
+            )}
             <button
               onClick={handleSavePurchase}
               disabled={isSaving}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 text-sm font-medium"
+              className="flex-1 sm:flex-none justify-center inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-2 text-sm font-medium"
             >
               {isSaving ? (
                 <>
@@ -1334,7 +1479,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
                     setGlobalGodown(val.slice(0, 2));
                     setItems(prev => prev.map(r => ({ ...r, godown: val.slice(0, 2) })));
                   }}
-                  className="min-w-[200px]"
+                  className="min-w-[160px] sm:min-w-[200px]"
                   placeholder="Select Godown"
                 />
               </div>
@@ -1366,7 +1511,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
               {hiddenColumns.length > 0 && (
                 <button
                   onClick={handleResetColumns}
-                  className="px-3 py-2 rounded-lg bg-gray-600 hover:bg-gray-700 text-white text-sm font-medium"
+                  className="hidden md:inline-block px-3 py-2 rounded-lg bg-gray-600 hover:bg-gray-700 text-white text-sm font-medium"
                 >
                   Reset Columns
                 </button>
@@ -1475,7 +1620,115 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
               </div>
             </div>
           </Modal>
-          <div className="overflow-x-auto">
+          {/* Phones: one card per item instead of the wide table */}
+          <div className="md:hidden px-3 pb-2 space-y-3">
+            {items.length === 0 && (
+              <div className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">
+                No items yet. Upload / drop an invoice or tap Add Item.
+              </div>
+            )}
+            {items.map((row, index) => {
+              const taxable = computeTaxable(row);
+              const total = computeTotal(row);
+              const isNew = !row.itemCode && !!row.description?.trim() && !!row.mrp?.trim();
+              return (
+                <div
+                  key={index}
+                  className={`rounded-xl border bg-white dark:bg-gray-800 p-3 shadow-sm ${isNew ? 'border-orange-300 dark:border-orange-700' : 'border-gray-200 dark:border-gray-700'}`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="shrink-0 inline-flex items-center justify-center h-6 min-w-[1.5rem] px-1 rounded-full bg-gray-100 dark:bg-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300">{index + 1}</span>
+                      {row.itemCode ? (
+                        <span className="text-xs font-mono text-gray-500 dark:text-gray-400 truncate">{row.itemCode}{row.hsn ? ` · HSN ${row.hsn}` : ''}</span>
+                      ) : isNew ? (
+                        <button
+                          type="button"
+                          onClick={() => openNewItemModal(index, row)}
+                          className="inline-flex items-center gap-1 rounded-md border border-orange-300 dark:border-orange-700 px-2 py-0.5 text-xs font-semibold text-orange-600 dark:text-orange-400"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+                          New item
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="inline-flex rounded-lg border border-gray-300 dark:border-gray-700 overflow-hidden">
+                        {unitOptions.map(opt => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setItems(prev => prev.map((r, i) => i === index ? { ...r, unit: opt.value } : r))}
+                            className={`px-2 py-1 text-xs font-semibold ${(row.unit || 'BOX') === opt.value ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400'}`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(index)}
+                        className="p-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-red-600 dark:text-red-400"
+                        title="Remove item"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <Autocomplete
+                    id={`m-desc-${index}`}
+                    label="Item Description"
+                    options={pmplItemOptions}
+                    value={row.itemCode || undefined}
+                    inputValue={row.itemCode ? getItemLabelByCode(row.itemCode) : row.description}
+                    onChange={(val: string) => handleItemSelection(index, val)}
+                    onInputChange={(val: string) => handleItemDescriptionInput(index, val)}
+                    className="w-full"
+                  />
+
+                  <div className="grid grid-cols-3 gap-2 mt-3">
+                    <Input id={`m-qty-${index}`} label="Qty" value={row.qty} onChange={(e) => updateItem(index, 'qty', e.target.value)} variant="outlined" inputMode="decimal" />
+                    <Input id={`m-rate-${index}`} label="Rate" value={row.rate} onChange={(e) => updateItem(index, 'rate', e.target.value.replace(/[^0-9.]/g, '').slice(0, 6))} variant="outlined" maxLength={6} inputMode="decimal" />
+                    <Input id={`m-mrp-${index}`} label="MRP" value={row.mrp} onChange={(e) => updateItem(index, 'mrp', e.target.value)} variant="outlined" inputMode="decimal" />
+                    <Input id={`m-discRs-${index}`} label="Disc. Rs" value={row.discRs} onChange={(e) => updateItem(index, 'discRs', e.target.value)} variant="outlined" inputMode="decimal" />
+                    <Input id={`m-discPercent-${index}`} label="Disc. %" value={row.discPercent} onChange={(e) => updateItem(index, 'discPercent', e.target.value)} variant="outlined" inputMode="decimal" />
+                    <Input id={`m-cdPercent-${index}`} label="CD%" value={row.cdPercent} onChange={(e) => updateItem(index, 'cdPercent', e.target.value)} variant="outlined" inputMode="decimal" />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 mt-2">
+                    {!row.itemCode && (
+                      <Input id={`m-hsn-${index}`} label="HSN" value={row.hsn} onChange={(e) => updateItem(index, 'hsn', e.target.value)} variant="outlined" maxLength={8} inputMode="numeric" />
+                    )}
+                    <Select
+                      options={godownOptionsTable}
+                      value={row.godown || ''}
+                      onChange={(val: string) => updateItem(index, 'godown', val.slice(0, 2))}
+                      className="w-full"
+                      placeholder="GDN"
+                    />
+                    {renderGstGroupField(row, index, `m-gst-${index}`, 'w-full')}
+                  </div>
+
+                  <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100 dark:border-gray-700 text-sm">
+                    <span className="text-gray-500 dark:text-gray-400">Taxable <span className="font-medium text-gray-800 dark:text-gray-200">{formatINR.format(taxable || 0)}</span></span>
+                    <span className="font-semibold text-gray-900 dark:text-white">{formatINR.format(total || 0)}</span>
+                  </div>
+                </div>
+              );
+            })}
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={addItem}
+                className="w-full rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 py-3 text-sm font-medium text-gray-600 dark:text-gray-300"
+              >
+                + Add Item
+              </button>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="min-w-full table-auto border-collapse">
               <thead>
                 <tr className="bg-gray-100 dark:bg-gray-700">
@@ -1590,17 +1843,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
                               type="button"
                               className="p-1 rounded bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300"
                               title="Add new item"
-                              onClick={() => {
-                                setNewItemRowIndex(index);
-                                setNewItemName(row.description);
-                                setNewItemHSN(row.hsn);
-                                setNewItemPack('');
-                                setNewItemCompany('');
-                                setNewItemCodeAllocated('');
-                                setNewItemGSTCode('');
-                                setNewItemGSTPercent('');
-                                setShowNewItemModal(true);
-                              }}
+                              onClick={() => openNewItemModal(index, row)}
                             >
                               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
                             </button>
@@ -1671,53 +1914,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
                         {formatINR.format(taxable || 0)}
                       </td>}
                       {!hiddenColumns.includes('GST Group') && <td className="px-4 py-3 whitespace-nowrap text-sm">
-                        {row.itemCode ? (
-                          <div className="relative w-[10ch]">
-                            {row.gstCode ? (
-                              <div
-                                className="absolute inset-0 flex items-center px-3 text-sm text-gray-900 dark:text-white bg-transparent pointer-events-none z-10"
-                              >
-                                {(() => {
-                                  const g = gstGroupOptions.find(o => o.value === row.gstCode);
-                                  return g ? `${g.value}` : row.gstCode;
-                                })()}
-                              </div>
-                            ) : null}
-                            <Input
-                              id={`gst-${index}`}
-                              label="GST Group"
-                              value={row.gstCode || row.gstPercent}
-                              onChange={(e) => updateItem(index, 'gstPercent', e.target.value)}
-                              variant="outlined"
-                              disabled
-                              className={`w-full ${row.gstCode ? 'text-transparent dark:text-transparent' : ''}`}
-                            />
-                          </div>
-                        ) : (
-                          <div className="relative w-[10ch]">
-                            {row.gstCode ? (
-                              <div
-                                className="absolute inset-0 flex items-center px-3 text-sm text-gray-900 dark:text-white bg-transparent pointer-events-none z-10"
-                              >
-                                {(() => {
-                                  const g = gstGroupOptions.find(o => o.value === row.gstCode);
-                                  return g ? `${g.tax}%` : '';
-                                })()}
-                              </div>
-                            ) : null}
-                            <Select
-                              options={gstGroupOptions.map(o => ({ value: o.value, label: o.label }))}
-                              value={row.gstCode || ''}
-                              onChange={(val: string) => {
-                                const g = gstGroupOptions.find(o => o.value === val);
-                                const tax = g ? String(g.tax) : '';
-                                setItems(prev => prev.map((r, i) => i === index ? { ...r, gstCode: val, gstPercent: tax } : r));
-                              }}
-                              className={`w-full ${row.gstCode ? 'text-transparent dark:text-transparent' : ''}`}
-                              placeholder="Select"
-                            />
-                          </div>
-                        )}
+                        {renderGstGroupField(row, index, `gst-${index}`, 'w-[10ch]')}
                       </td>}
                       {!hiddenColumns.includes('Total') && <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white">
                         {formatINR.format(total || 0)}
@@ -1896,7 +2093,7 @@ Set invoice.date in dd-mm-yyyy. Do not include explanations.`;
                     {totalBoxesRounded > 0 && (
                       <div className="mt-3 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-600">
                         <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wide mb-1">Unloading Charges (auto-posted)</div>
-                        <div className="flex items-center justify-between text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
                           <span className="text-gray-700 dark:text-gray-300">
                             Total Boxes —{' '}
                             <span className="font-bold">{totalBoxesRounded}</span>
