@@ -100,11 +100,20 @@ const getCmplParties = async () => {
  */
 const findPartyByLoginId = (parties, loginId) => {
     const id = loginId.trim().toUpperCase();
-    return parties.find(p =>
+    const exact = parties.find(p =>
         (p.C_CODE && p.C_CODE.toUpperCase() === id) ||
         (p.C_MOBILE && p.C_MOBILE.trim() === loginId.trim()) ||
         (p.C_PHONE && p.C_PHONE.trim() === loginId.trim())
-    ) || null;
+    );
+    if (exact) return exact;
+
+    // The app sends mobiles as 10 digits; match stored numbers written as
+    // "98765-43210", "09876543210" or "9876543210,9123456789" too.
+    const digits = loginId.replace(/\D/g, '');
+    if (digits.length !== 10) return null;
+    const hasMobile = (v) => String(v || '').split(/[,/]/)
+        .some(n => n.replace(/\D/g, '').slice(-10) === digits);
+    return parties.find(p => hasMobile(p.C_MOBILE) || hasMobile(p.C_PHONE)) || null;
 };
 
 /**

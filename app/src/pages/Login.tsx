@@ -6,6 +6,22 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ShoppingBag, ArrowLeft, MessageSquare } from 'lucide-react';
 
+// Party codes are 5 chars (e.g. BG001, also "ADMIN"); mobiles are 10 digits.
+// Input starting with a digit or "+" is treated as a mobile: digits only, and a
+// pasted "+91 98765 43210" / "098765 43210" keeps its last 10 digits.
+const PARTY_CODE_MAX = 5;
+const MOBILE_MAX = 10;
+const normalizeLoginId = (raw: string) => {
+    const v = raw.trimStart();
+    if (/^[\d+]/.test(v)) {
+        let digits = v.replace(/\D/g, '');
+        if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+        else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+        return digits.slice(0, MOBILE_MAX);
+    }
+    return v.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, PARTY_CODE_MAX);
+};
+
 const Login = () => {
     const [loginId, setLoginId] = useState('');
     const [otp, setOtp] = useState('');
@@ -101,7 +117,8 @@ const Login = () => {
                                         placeholder={language === 'en' ? 'e.g. BG001 or 9876543210' : 'उदा. BG001 या 9876543210'}
                                         className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 outline-none transition-all"
                                         value={loginId}
-                                        onChange={(e) => setLoginId(e.target.value)}
+                                        maxLength={16}
+                                        onChange={(e) => setLoginId(normalizeLoginId(e.target.value))}
                                     />
                                 </div>
 
