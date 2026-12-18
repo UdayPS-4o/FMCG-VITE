@@ -1,4 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+
+// Width the invoice is laid out at (A4 landscape). On narrower screens the
+// preview is scaled down to fit instead of overflowing / being clipped.
+const INVOICE_DESIGN_WIDTH = 1100;
 import { useNavigate } from 'react-router-dom';
 import constants from '../../constants';
 import PageMeta from '../../components/common/PageMeta';
@@ -116,6 +120,9 @@ const PrintInvoicing: React.FC = () => {
     type: 'info'
   });
   const printRef = useRef<HTMLDivElement>(null);
+  const previewWrapRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [previewHeight, setPreviewHeight] = useState<number | null>(null);
 
   // Query parameters extract karna
   const getQueryParams = () => {
@@ -269,6 +276,24 @@ const PrintInvoicing: React.FC = () => {
       setToast(prev => ({ ...prev, visible: false }));
     }, 3000);
   };
+
+  // Fit the invoice preview to the screen width (mobile)
+  useLayoutEffect(() => {
+    const wrap = previewWrapRef.current;
+    const content = printRef.current;
+    if (!wrap || !content) return;
+    const update = () => {
+      const available = wrap.clientWidth;
+      const scale = available > 0 ? Math.min(1, available / INVOICE_DESIGN_WIDTH) : 1;
+      setPreviewScale(scale);
+      setPreviewHeight(scale < 1 ? content.offsetHeight * scale : null);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(wrap);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [data]);
 
   const handlePrint = () => {
     window.print();
@@ -540,11 +565,11 @@ const PrintInvoicing: React.FC = () => {
   };
 
   return (
-    <div className="p-4 mx-auto max-w-6xl">
+    <div className="invoice-print-root p-2 sm:p-4 mx-auto max-w-6xl">
       <PageMeta title="Invoice Print" description="Print invoice details" />
       
       {/* Print controls - printing ke time hide honge */}
-      <div className="print:hidden mb-6 flex justify-between">
+      <div className="print:hidden mb-4 sm:mb-6 flex justify-between">
         <button
           onClick={handleBack}
           className="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
@@ -602,7 +627,20 @@ const PrintInvoicing: React.FC = () => {
       
       {/* Invoice Content */}
       {data && (
-        <div ref={printRef} className="bg-white shadow-md print:shadow-none">
+        <div
+          ref={previewWrapRef}
+          className="invoice-preview-wrap w-full overflow-hidden"
+          style={previewHeight !== null ? { height: previewHeight } : undefined}
+        >
+        <div
+          ref={printRef}
+          className="invoice-preview-inner bg-white shadow-md print:shadow-none"
+          style={previewScale < 1 ? {
+            width: INVOICE_DESIGN_WIDTH,
+            transform: `scale(${previewScale})`,
+            transformOrigin: 'top left',
+          } : undefined}
+        >
           {chunkItems(data.items).map((chunk, chunkIndex, chunksArray) => {
             // Add blank rows to end page if needed
             const finalChunk = addBlankRowsToEndPage(chunk, chunkIndex, chunksArray);
@@ -1061,6 +1099,7 @@ const PrintInvoicing: React.FC = () => {
             );
           })}
         </div>
+        </div>
       )}
       
       {toast.visible && (
@@ -1075,7 +1114,17 @@ const PrintInvoicing: React.FC = () => {
       {/* Print-specific styles */}
       <style>{`
         @media print {
-          .p-4.mx-auto.max-w-6xl {
+          .invoice-preview-wrap {
+            height: auto !important;
+            overflow: visible !important;
+          }
+
+          .invoice-preview-inner {
+            width: auto !important;
+            transform: none !important;
+          }
+
+          .invoice-print-root {
             max-width: none !important; /* Remove max-width for print */
             padding: 0 !important; /* Remove padding for print */
             margin: 0 !important; /* Remove margin for print */
