@@ -350,7 +350,10 @@ const ProductPage = () => {
                                 <span className="text-[10px] font-semibold text-gray-500 uppercase">Case ({product.UNIT_2} = {conversion})</span>
                                 <div className="flex items-center">
                                     <button onClick={() => setBoxQty(b => Math.max(0, b - 1))} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">−</button>
-                                    <span className="w-8 text-center text-sm font-semibold text-gray-800">{boxQty}</span>
+                                    <input type="text" inputMode="numeric" pattern="[0-9]*" value={boxQty} aria-label="Cases"
+                                        onFocus={e => e.target.select()}
+                                        onChange={e => setBoxQty(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)}
+                                        className="w-14 h-8 text-center text-base font-semibold text-gray-800 bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
                                     <button onClick={() => setBoxQty(b => b + 1)} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">+</button>
                                 </div>
                             </div>
@@ -359,7 +362,10 @@ const ProductPage = () => {
                             <span className="text-[10px] font-semibold text-gray-500 uppercase">{hasCase ? 'Pcs' : 'Qty'} ({product.UNIT_1 || 'PCS'})</span>
                             <div className="flex items-center">
                                 <button onClick={() => setQty(q => Math.max(0, q - 1))} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">−</button>
-                                <span className="w-8 text-center text-sm font-semibold text-gray-800">{qty}</span>
+                                <input type="text" inputMode="numeric" pattern="[0-9]*" value={qty} aria-label="Pieces"
+                                        onFocus={e => e.target.select()}
+                                        onChange={e => setQty(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)}
+                                        className="w-14 h-8 text-center text-base font-semibold text-gray-800 bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
                                 <button onClick={() => setQty(q => q + 1)} className="w-8 h-8 flex items-center justify-center text-gray-600 font-bold text-lg">+</button>
                             </div>
                         </div>
