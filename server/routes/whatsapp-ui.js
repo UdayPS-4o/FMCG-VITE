@@ -387,6 +387,7 @@ function buildConversations() {
         interactiveType: p.interactiveType || null,
         interactiveButtons: p.interactiveButtons || null,
         ctaUrl: p.ctaUrl || null,
+        carouselCards: Array.isArray(p.carouselCards) ? p.carouselCards : null,
         source: p.source || null,
         timestamp: msgTs,
         status: p.status || 'sent',

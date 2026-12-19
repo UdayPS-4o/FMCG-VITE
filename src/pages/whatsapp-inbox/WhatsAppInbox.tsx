@@ -44,6 +44,8 @@ interface Message {
   interactiveType?: 'button' | 'list' | 'cta_url';
   interactiveButtons?: string[];
   ctaUrl?: string;
+  /** Carousel template sends (campaigns/sendCarousel): one entry per card */
+  carouselCards?: { code: string; image: string; text: string; url: string }[];
   timestamp: number;
   status: string;
   replyTo?: { body: string; direction: 'inbound' | 'outbound' };
@@ -408,6 +410,28 @@ function MessageBubble({
               <div className="wa-template-header">{msg.interactiveHeader || msg.templateName}</div>
             )}
             <div className="wa-body">{msg.body || msg.interactiveBody}</div>
+            {msg.carouselCards && msg.carouselCards.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '8px 2px 4px', maxWidth: 520, scrollSnapType: 'x mandatory' }}>
+                {msg.carouselCards.map((c, i) => (
+                  <div key={i} style={{ flex: '0 0 170px', scrollSnapAlign: 'start', background: 'rgba(255,255,255,0.08)', borderRadius: 10, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                    <img
+                      src={c.image}
+                      alt={c.code}
+                      onClick={() => onImageClick(c.image)}
+                      style={{ width: '100%', height: 120, objectFit: 'contain', background: '#fff', cursor: 'pointer' }}
+                    />
+                    <div style={{ fontSize: 11.5, lineHeight: 1.35, padding: '6px 8px', whiteSpace: 'pre-wrap', flex: 1 }}>
+                      {c.text.split(/(\*[^*]+\*)/g).map((part, j) =>
+                        /^\*[^*]+\*$/.test(part) ? <b key={j}>{part.slice(1, -1)}</b> : <span key={j}>{part}</span>
+                      )}
+                    </div>
+                    <a href={c.url} target="_blank" rel="noopener noreferrer" className="wa-outbound-btn wa-outbound-btn--link" style={{ margin: 0, borderRadius: 0, textAlign: 'center' }}>
+                      🔗 Order Now
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
             {msg.interactiveButtons && msg.interactiveButtons.length > 0 ? (
               <div className="wa-outbound-buttons">
                 {msg.interactiveButtons.map((label, i) => (
