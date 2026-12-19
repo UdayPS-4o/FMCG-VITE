@@ -111,7 +111,7 @@ export const fetchActivePromotions = async (): Promise<Promotion[]> => {
 
 // ── Festival themes ──────────────────────────────────────────────────────────
 
-export type FestiveEffect = 'rockets' | 'chakri' | 'lights' | 'none';
+export type FestiveEffect = 'rockets' | 'chakri' | 'lights' | 'snowfall' | 'twinkle' | 'santa' | 'none';
 
 export interface FestiveVariant {
     label: string;

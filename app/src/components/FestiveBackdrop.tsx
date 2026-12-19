@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { useStore } from '../context/StoreContext';
 import { createPortal } from 'react-dom';
-import { FestiveBurst, FestiveLights, FESTIVE_FX_Z } from './FestiveEffects';
+import { FestiveBurst, FestiveLights, FestiveTwinkleLights, FESTIVE_FX_Z, type BurstEffect } from './FestiveEffects';
 import { WELCOME_FLAG } from './WelcomeSplash';
 
 /**
@@ -14,7 +14,9 @@ import { WELCOME_FLAG } from './WelcomeSplash';
  * soon as the theme ends.
  *
  *   <FestiveBackdrop />     festive colours in place of the white page
- *                           background, with lights / rockets / chakri
+ *                           background, with the colour set's effect
+ *                           (Diwali: lights / rockets / chakri;
+ *                           Christmas: twinkle lights / snowfall / santa)
  *   <FestiveThemeButton />  small round button for the header that switches
  *                           between the admin's colour sets
  */
@@ -56,10 +58,10 @@ const useHeaderBottom = (enabled: boolean) => {
 
 const LIGHTS_SHOW_MS = 3500; // lights + toran hang over the brand row, so they only stay briefly
 
-/** Lights + marigold toran that fade away after LIGHTS_SHOW_MS (the canvas stops once gone). */
+/** Lights hanging under the header that fade away after LIGHTS_SHOW_MS (the canvas stops once gone). */
 const LIGHTS_FADE_MS = 800;
 
-const TimedLights = ({ top }: { top: number }) => {
+const TimedLights = ({ top, kind }: { top: number; kind: 'lights' | 'twinkle' }) => {
     const [phase, setPhase] = useState<'on' | 'fading' | 'off'>('on');
     useEffect(() => {
         const fade = window.setTimeout(() => setPhase('fading'), LIGHTS_SHOW_MS);
@@ -75,7 +77,7 @@ const TimedLights = ({ top }: { top: number }) => {
                 opacity: phase === 'on' ? 0.95 : 0, transition: `opacity ${LIGHTS_FADE_MS}ms ease, top 0.25s`,
             }}
         >
-            <FestiveLights />
+            {kind === 'twinkle' ? <FestiveTwinkleLights /> : <FestiveLights />}
         </div>
     );
 };
@@ -86,11 +88,13 @@ const STARTUP_AFTER_SPLASH_MS = 2900;  // right after login: after the welcome s
 export const FestiveBackdrop = () => {
     const { theme, variant, switchCount, effectsOn } = useFestivalTheme();
     const [startup, setStartup] = useState(0);
-    const lightsTop = useHeaderBottom(!!(theme && variant && effectsOn && variant.effect === 'lights'));
+    const effect = variant?.effect;
+    const hangsUnderHeader = effect === 'lights' || effect === 'twinkle' || effect === 'snowfall';
+    const lightsTop = useHeaderBottom(!!(theme && variant && effectsOn && hangsUnderHeader));
     // Waits for the post-login welcome splash, so the show isn't hidden behind it
     const [startDelay] = useState(() => (sessionStorage.getItem(WELCOME_FLAG) === '1' ? STARTUP_AFTER_SPLASH_MS : STARTUP_DELAY_MS));
 
-    // Every time the app opens: play the chakri once the festival theme has loaded
+    // Every time the app opens: play the opening effect once the festival theme has loaded
     const themeId = theme?.id;
     useEffect(() => {
         if (themeId == null || startup > 0) return;
@@ -100,10 +104,14 @@ export const FestiveBackdrop = () => {
 
     if (!theme || !variant) return null;
 
-    // Startup plays the chakri; the theme button plays the chosen colour set's own effect
+    // The theme button plays the chosen colour set's own effect. On startup Diwali
+    // always opens with the chakri; other festivals play the current set's effect.
     const playKey = startup + switchCount;
-    const ownBurst = variant.effect === 'rockets' || variant.effect === 'chakri' ? variant.effect : null;
-    const burst = !effectsOn || playKey === 0 ? null : switchCount > 0 ? ownBurst : 'chakri';
+    const opening = switchCount === 0 && theme.festival === 'DIWALI' ? 'chakri' : variant.effect;
+    const burst: BurstEffect | null = !effectsOn || playKey === 0 ? null
+        : opening === 'rockets' || opening === 'chakri' || opening === 'snowfall' || opening === 'santa' ? opening : null;
+    // Lights hang for their own colour set (with the Diwali chakri on startup too)
+    const hanging = effectsOn && playKey > 0 && (variant.effect === 'lights' || variant.effect === 'twinkle') ? variant.effect : null;
 
     return (
         <>
@@ -116,16 +124,16 @@ export const FestiveBackdrop = () => {
                     transition: 'background 0.8s',
                 }}
             />
-            {/* Lights / rockets / chakri go on a top-level layer in FRONT of the page
+            {/* Effects go on a top-level layer in FRONT of the page
                 (cards, header, bottom nav); touches pass straight through. Portalled
                 to <body> because the home page is its own stacking context. */}
             {createPortal(
                 <>
-                    {effectsOn && variant.effect === 'lights' && playKey > 0 && (
+                    {hanging && (
                         // key: a fresh timer every time the lights are replayed
-                        <TimedLights key={playKey} top={lightsTop} />
+                        <TimedLights key={playKey} top={lightsTop} kind={hanging} />
                     )}
-                    {burst && <FestiveBurst effect={burst} playKey={playKey} />}
+                    {burst && <FestiveBurst effect={burst} playKey={playKey} anchor={lightsTop} />}
                 </>,
                 document.body
             )}

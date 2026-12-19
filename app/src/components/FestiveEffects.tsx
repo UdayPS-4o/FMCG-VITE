@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 /** Festive effects layer: above page content + bottom nav (50), below the promotion popup (90) */
 export const FESTIVE_FX_Z = 60;
@@ -11,12 +11,17 @@ export const FESTIVE_FX_Z = 60;
  *       a fireworks show: rockets rise and burst over the whole screen for ~7 s;
  *       two decorated chakris spin and spray sparks over the tiles for ~4.5 s.
  *
- *   <FestiveLights />
- *       Fairy-light curtains + marigold toran filling its (relative) parent.
- *       Loops while on screen; pauses when scrolled away or the app is hidden.
+ *   <FestiveBurst effect="snowfall" | "santa" playKey={n} anchor={headerBottom} />
+ *       Christmas: snow drifts down for ~7 s and piles up on the header edge;
+ *       Santa's sleigh flies across dropping gifts, then "Merry Christmas".
  *
- * New festivals (snowfall, fireworks, ...) get a new effect here plus a matching
- * key in server/routes/app/festivalThemes.js EFFECTS.
+ *   <FestiveLights />          Diwali: fairy-light curtains + marigold toran
+ *   <FestiveTwinkleLights />   Christmas: coloured bulbs in swags + gold star
+ *       Fill their (relative) parent. Loop while on screen; pause when
+ *       scrolled away or the app is hidden.
+ *
+ * New festivals get a new effect here plus a matching key in
+ * server/routes/app/festivalThemes.js EFFECTS.
  */
 
 interface Particle {
@@ -476,10 +481,308 @@ const createChakriShow = (ctx: CanvasRenderingContext2D, w: number, h: number) =
     };
 };
 
-/* ── One-shot overlay: rockets / chakri ─────────────────────────────────────── */
+/* ── Snowfall (Christmas) ────────────────────────────────────────────────────
+   Small round flakes and larger six-armed crystals drift down and sway over the
+   whole screen for ~7 s. Some settle along the bottom edge of the page header
+   (`pileY`) into a little snow bank; then everything melts away. */
 
-export const FestiveBurst = ({ effect, playKey }: { effect: 'rockets' | 'chakri'; playKey: number }) => {
+const SNOW_FRAMES = 420;     // ~7 s of snowfall
+const SNOW_MELT = 50;        // fade at the end
+const MAX_FLAKES = 320;
+
+interface Flake { x: number; y: number; z: number; r: number; vy: number; phase: number; rot: number; crystal: boolean }
+
+const drawCrystal = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number, alpha: number) => {
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.lineCap = 'round';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    for (let i = 0; i < 6; i++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(0, r);
+        ctx.moveTo(0, r * 0.55); ctx.lineTo(r * 0.3, r * 0.8);
+        ctx.moveTo(0, r * 0.55); ctx.lineTo(-r * 0.3, r * 0.8);
+        ctx.stroke();
+    }
+    ctx.restore();
+};
+
+const createSnowfallShow = (ctx: CanvasRenderingContext2D, w: number, h: number, pileY: number) => {
+    const speed = Math.max(1, h / 600); // crosses a tall phone in about the same time as a short one
+    const COL = 5;                       // snow bank column width, px
+    const pile = new Array(Math.ceil(w / COL) + 1).fill(0);
+    let flakes: Flake[] = [];
+
+    const spawn = () => {
+        const z = Math.random();
+        const crystal = z >= 0.75;
+        flakes.push({
+            x: Math.random() * w, y: -10, z, crystal,
+            r: crystal ? 4 + z * 4 : 1 + z * 2.2,
+            vy: (0.6 + z * 1.2) * speed,
+            phase: Math.random() * 6, rot: Math.random() * 6,
+        });
+    };
+
+    return (tick: number, dt: number) => {
+        ctx.clearRect(0, 0, w, h);
+        const fade = tick > SNOW_FRAMES ? Math.max(1 - (tick - SNOW_FRAMES) / SNOW_MELT, 0) : 1;
+        if (tick < SNOW_FRAMES - 60) {
+            for (let k = 0, n = Math.ceil(1.6 * dt); k < n && flakes.length < MAX_FLAKES; k++) spawn();
+        }
+
+        flakes = flakes.filter(p => {
+            p.y += p.vy * dt;
+            p.x += Math.sin(tick / 40 + p.phase) * 0.5 * dt * (1 + p.z);
+            p.rot += 0.01 * dt;
+            // Settle on the header edge now and then
+            if (pileY > 0 && p.y >= pileY - 4 && p.y < pileY + 2 && Math.random() < 0.05) {
+                const k = Math.floor(p.x / COL);
+                if (k >= 0 && k < pile.length && pile[k] < 7) { pile[k] += 0.8; return false; }
+            }
+            if (p.crystal) drawCrystal(ctx, p.x, p.y, p.r, p.rot, 0.85 * fade);
+            else dot(ctx, p.x, p.y, p.r, '#ffffff', (0.5 + 0.5 * p.z) * fade);
+            return p.y < h + 10;
+        });
+
+        // Snow bank along the header edge (each column smoothed with its neighbours)
+        if (pileY > 0) {
+            ctx.globalAlpha = 0.95 * fade;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(0, pileY);
+            for (let k = 0; k < pile.length; k++) {
+                const a = pile[k] + (pile[k - 1] ?? 0) * 0.5 + (pile[k + 1] ?? 0) * 0.5;
+                ctx.lineTo(k * COL + COL / 2, pileY - a * 0.7);
+            }
+            ctx.lineTo(w, pileY);
+            ctx.closePath();
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return fade > 0;
+    };
+};
+
+/* ── Santa's sleigh (Christmas) ──────────────────────────────────────────────
+   Santa in his sleigh, pulled by three reindeer (Rudolph's nose glowing in
+   front), flies across the screen in a rising arc with a gold sparkle trail,
+   dropping small gifts over the tiles. Then a "Merry Christmas" greeting
+   fades in and out. Light snow falls the whole time. */
+
+const SANTA_FLY = 300;       // ~5 s crossing
+const SANTA_END = 420;       // greeting stays until here
+const SANTA_FADE = 40;
+const GIFT_COLORS = ['#16a34a', '#2563eb', '#facc15', '#ffffff'];
+
+interface Gift { x: number; y: number; vx: number; vy: number; rot: number; color: string; life: number }
+
+const drawReindeer = (ctx: CanvasRenderingContext2D, ox: number, oy: number, t: number, rudolph: boolean) => {
+    const stride = Math.sin(t / 4) * 4;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#8b5a2b';
+    ctx.strokeStyle = '#5b3a1a';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    // Legs (galloping)
+    ctx.beginPath();
+    ctx.moveTo(ox - 6, oy + 4); ctx.lineTo(ox - 9 - stride, oy + 13);
+    ctx.moveTo(ox - 3, oy + 4); ctx.lineTo(ox - 2 + stride, oy + 13);
+    ctx.moveTo(ox + 6, oy + 4); ctx.lineTo(ox + 3 + stride, oy + 13);
+    ctx.moveTo(ox + 9, oy + 3); ctx.lineTo(ox + 12 - stride, oy + 12);
+    ctx.stroke();
+    // Body, neck, head
+    ctx.beginPath(); ctx.ellipse(ox, oy, 11, 5, -0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(ox + 8, oy - 2); ctx.lineTo(ox + 13, oy - 9); ctx.lineTo(ox + 16, oy - 7); ctx.lineTo(ox + 12, oy + 1);
+    ctx.fill();
+    ctx.beginPath(); ctx.ellipse(ox + 16, oy - 9, 4.5, 3, 0.3, 0, Math.PI * 2); ctx.fill();
+    // Antlers
+    ctx.beginPath();
+    ctx.moveTo(ox + 14, oy - 11); ctx.lineTo(ox + 12, oy - 18); ctx.lineTo(ox + 9, oy - 20);
+    ctx.moveTo(ox + 12, oy - 16); ctx.lineTo(ox + 15, oy - 20);
+    ctx.moveTo(ox + 16, oy - 11); ctx.lineTo(ox + 17, oy - 18);
+    ctx.stroke();
+    // Tail
+    ctx.fillStyle = '#f5e6d3';
+    ctx.beginPath(); ctx.ellipse(ox - 10, oy - 2, 2.5, 2, 0, 0, Math.PI * 2); ctx.fill();
+    // Nose
+    if (rudolph) {
+        glow(ctx, ox + 20, oy - 8, 12, '#ff3b3b', 0.7 + 0.3 * Math.sin(t / 5));
+        dot(ctx, ox + 20.5, oy - 8, 2.4, '#ff2020', 1);
+    } else {
+        dot(ctx, ox + 20.5, oy - 8, 1.6, '#2b1a0e', 1);
+    }
+    ctx.globalAlpha = 1;
+};
+
+const drawSleigh = (ctx: CanvasRenderingContext2D, ox: number, oy: number, t: number) => {
+    const bob = Math.sin(t / 6) * 2;
+    ctx.globalAlpha = 1;
+    // Sack of presents
+    ctx.fillStyle = '#7c2d12';
+    ctx.beginPath(); ctx.ellipse(ox - 14, oy - 14, 11, 10, 0, 0, Math.PI * 2); ctx.fill();
+    // Santa: coat, belt trim, face, beard, hat
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.ellipse(ox + 2, oy - 13, 9, 11, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(ox - 7, oy - 6, 18, 3);
+    ctx.fillStyle = '#fcd9b6';
+    ctx.beginPath(); ctx.arc(ox + 5, oy - 26, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(ox, oy - 25); ctx.quadraticCurveTo(ox + 6, oy - 12, ox + 11, oy - 24); ctx.fill();
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(ox - 1, oy - 29); ctx.quadraticCurveTo(ox + 4, oy - 42, ox - 8, oy - 38 + bob); ctx.lineTo(ox + 11, oy - 29);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(ox - 1, oy - 31, 12, 3);
+    dot(ctx, ox - 8, oy - 38 + bob, 2.6, '#ffffff', 1);
+    // Sleigh body with gold trim
+    ctx.fillStyle = '#b91c1c';
+    ctx.beginPath();
+    ctx.moveTo(ox - 28, oy - 12); ctx.lineTo(ox + 20, oy - 12);
+    ctx.quadraticCurveTo(ox + 24, oy + 2, ox + 12, oy + 4);
+    ctx.lineTo(ox - 22, oy + 4);
+    ctx.quadraticCurveTo(ox - 32, oy - 2, ox - 28, oy - 12);
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(ox - 24, oy - 10, 40, 2);
+    // Runners
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ox - 26, oy + 10); ctx.lineTo(ox + 22, oy + 10); ctx.quadraticCurveTo(ox + 30, oy + 10, ox + 28, oy + 3);
+    ctx.moveTo(ox - 16, oy + 4); ctx.lineTo(ox - 16, oy + 10);
+    ctx.moveTo(ox + 10, oy + 4); ctx.lineTo(ox + 10, oy + 10);
+    ctx.stroke();
+};
+
+const roundedRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+    // ctx.roundRect is missing on older Android WebViews
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+};
+
+const createSantaShow = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    const S = Math.max(1, Math.min(w / 280, 1.6)); // sleigh size scales with the screen
+    let trail: Particle[] = [];
+    let gifts: Gift[] = [];
+    let giftTimer = 0;
+    const snow = Array.from({ length: 45 }, () => ({ x: Math.random() * w, y: Math.random() * h, z: Math.random() }));
+
+    return (tick: number, dt: number) => {
+        ctx.clearRect(0, 0, w, h);
+        const fade = tick > SANTA_END ? Math.max(1 - (tick - SANTA_END) / SANTA_FADE, 0) : 1;
+
+        // Light background snow
+        snow.forEach(s => {
+            s.y += (0.4 + s.z * 0.8) * dt;
+            s.x += Math.sin(tick / 50 + s.z * 9) * 0.3;
+            if (s.y > h) { s.y = -5; s.x = Math.random() * w; }
+            dot(ctx, s.x, s.y, 0.8 + s.z * 1.6, '#ffffff', (0.35 + 0.4 * s.z) * fade);
+        });
+
+        if (tick < SANTA_FLY) {
+            const u = tick / SANTA_FLY;
+            const span = 150 * S;
+            const sx = -span + u * (w + 2 * span);
+            const sy = h * 0.66 - u * h * 0.46 - Math.sin(u * Math.PI) * h * 0.12 + Math.sin(tick / 8) * 3;
+
+            // Gold dust behind the sleigh
+            for (let k = 0, n = Math.round(dt); k < n; k++) {
+                trail.push({ x: sx - 28 * S, y: sy + 8 * S, vx: rand(-0.3, 0.3), vy: 0.25, life: 50, max: 50, color: Math.random() < 0.5 ? '#fde047' : '#ffffff', size: 1.4, twinkle: true });
+            }
+            // A gift every ~0.6 s while over the screen
+            giftTimer += dt;
+            if (u > 0.15 && u < 0.85 && giftTimer >= 38) {
+                giftTimer = 0;
+                gifts.push({ x: sx - 4 * S, y: sy - 4 * S, vx: 0.6, vy: -0.5, rot: 0, color: GIFT_COLORS[gifts.length % GIFT_COLORS.length], life: 120 });
+            }
+
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.scale(S, S);
+            ctx.rotate(-0.22); // nose up, climbing
+            drawReindeer(ctx, 128, -34, tick, true);
+            drawReindeer(ctx, 96, -26, tick + 5, false);
+            drawReindeer(ctx, 64, -18, tick + 10, false);
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = '#e5c07b';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(22, -6); ctx.lineTo(56, -18); ctx.lineTo(88, -26); ctx.lineTo(120, -34);
+            ctx.stroke();
+            drawSleigh(ctx, 0, 0, tick);
+            ctx.restore();
+        }
+
+        trail = trail.filter(p => {
+            p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+            const f = Math.max(p.life / p.max, 0);
+            dot(ctx, p.x, p.y, p.size * f + 0.4, p.color, f * fade * (Math.random() < 0.3 ? 0.4 : 1));
+            return p.life > 0;
+        });
+
+        gifts = gifts.filter(g => {
+            g.vy += 0.12 * dt; g.x += g.vx * dt; g.y += g.vy * dt; g.rot += 0.08 * dt; g.life -= dt;
+            ctx.globalAlpha = Math.min(g.life / 30, 1) * fade;
+            ctx.save();
+            ctx.translate(g.x, g.y);
+            ctx.rotate(g.rot);
+            ctx.scale(S, S);
+            ctx.fillStyle = g.color;
+            ctx.fillRect(-5, -5, 10, 10);
+            ctx.fillStyle = g.color === '#facc15' ? '#dc2626' : '#facc15'; // ribbon
+            ctx.fillRect(-1, -5, 2, 10);
+            ctx.fillRect(-5, -1, 10, 2);
+            ctx.restore();
+            return g.life > 0 && g.y < h + 10;
+        });
+
+        // "Merry Christmas" greeting as Santa leaves
+        if (tick > SANTA_FLY - 30) {
+            const a = Math.min((tick - SANTA_FLY + 30) / 30, 1) * fade;
+            const bw = 190 * S, bh = 48 * S, by = h * 0.45;
+            ctx.globalAlpha = a * 0.92;
+            ctx.fillStyle = '#7f1d1d';
+            roundedRect(ctx, w / 2 - bw / 2, by - bh / 2, bw, bh, bh / 2);
+            ctx.fill();
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.globalAlpha = a;
+            ctx.fillStyle = '#fef3c7';
+            ctx.font = `600 ${Math.round(20 * S)}px Georgia, serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Merry Christmas', w / 2, by + 1);
+        }
+
+        ctx.globalAlpha = 1;
+        return fade > 0;
+    };
+};
+
+/* ── One-shot overlay: rockets / chakri / snowfall / santa ──────────────────── */
+
+export type BurstEffect = 'rockets' | 'chakri' | 'snowfall' | 'santa';
+
+/** `anchor`: bottom edge of the page header (px), where snowfall piles up; 0 for none. */
+export const FestiveBurst = ({ effect, playKey, anchor = 0 }: { effect: BurstEffect; playKey: number; anchor?: number }) => {
     const ref = useRef<HTMLCanvasElement>(null);
+    // Read once when a show starts; header moves mid-show don't restart it
+    const anchorRef = useRef(anchor);
+    useEffect(() => { anchorRef.current = anchor; }, [anchor]);
 
     useEffect(() => {
         const canvas = ref.current;
@@ -488,7 +791,10 @@ export const FestiveBurst = ({ effect, playKey }: { effect: 'rockets' | 'chakri'
         let tick = 0;
         let last = 0;
         let raf = 0;
-        const show = effect === 'rockets' ? createFireworksShow(ctx, w, h) : createChakriShow(ctx, w, h);
+        const show = effect === 'rockets' ? createFireworksShow(ctx, w, h)
+            : effect === 'chakri' ? createChakriShow(ctx, w, h)
+                : effect === 'snowfall' ? createSnowfallShow(ctx, w, h, anchorRef.current)
+                    : createSantaShow(ctx, w, h);
 
         const frame = (now: number) => {
             const dt = frameDelta(now, last);
@@ -518,82 +824,28 @@ export const FestiveBurst = ({ effect, playKey }: { effect: 'rockets' | 'chakri'
 
 /* ── Looping lights for the festive header ──────────────────────────────────── */
 
-export const FestiveLights = () => {
-    const ref = useRef<HTMLCanvasElement>(null);
+/** A looping scene: draws one frame, and is rebuilt when the canvas is resized. */
+type LoopScene = (ctx: CanvasRenderingContext2D, w: number, h: number) => (tick: number, dt: number) => void;
 
+/** Runs `scene` on the canvas while it is on screen; pauses when scrolled away or the app is hidden. */
+const useLoopingCanvas = (ref: RefObject<HTMLCanvasElement | null>, scene: LoopScene) => {
     useEffect(() => {
         const canvas = ref.current;
         if (!canvas) return;
         let { ctx, w, h } = fitCanvas(canvas);
+        let frame = scene(ctx, w, h);
         let tick = 0;
         let last = 0;
-        let speckTimer = 0;
         let raf = 0;
         let visible = true;
-        let parts: Particle[] = [];
-
-        const makeStrands = () => {
-            const n = Math.max(8, Math.round(w / 24));
-            return Array.from({ length: n }, (_, i) => ({
-                x: 6 + (i * (w - 12)) / (n - 1),
-                len: h * (0.35 + ((i * 37) % 5) * 0.07 + (i % 2 ? -0.06 : 0)),
-                phase: Math.random() * 6,
-            }));
-        };
-        let strands = makeStrands();
 
         const draw = (now: number) => {
             const dt = frameDelta(now, last);
             last = now;
             tick += dt;
-            speckTimer += dt;
             ctx.clearRect(0, 0, w, h);
-
-            // Warm fairy-light curtain
-            strands.forEach((s, i) => {
-                const sway = Math.sin(tick / 70 + s.phase) * 1.5;
-                ctx.globalAlpha = 0.9;
-                ctx.strokeStyle = 'rgba(60,40,10,0.9)';
-                ctx.lineWidth = 0.8;
-                ctx.beginPath();
-                ctx.moveTo(s.x, 20);
-                ctx.lineTo(s.x + sway, 20 + s.len);
-                ctx.stroke();
-                for (let y = 32; y < 20 + s.len; y += 13) {
-                    const f = (y - 20) / s.len, x = s.x + sway * f;
-                    const tw = 0.65 + 0.35 * Math.sin(tick / 18 + i * 1.7 + y * 0.3);
-                    glow(ctx, x, y, 11, '#ffbe5a', 0.35 * tw);
-                    dot(ctx, x, y, 2.2, '#fff3d6', 0.95 * tw + 0.05);
-                    dot(ctx, x, y, 1.1, '#ffffff', 1);
-                }
-            });
-
-            // Marigold toran along the top, with hanging strings
-            const beads = Math.round(w / 8);
-            for (let i = 0; i <= beads; i++) {
-                const x = (i / beads) * w, y = 8 + Math.sin((i / beads) * Math.PI * 3) * 4;
-                dot(ctx, x, y, 5.2, i % 2 ? '#f59e0b' : '#fb923c', 1);
-                dot(ctx, x - 1.5, y - 1.5, 2, '#fde68a', 0.7);
-            }
-            const hangs = Math.max(5, Math.round(w / 42));
-            for (let k = 0; k < hangs; k++) {
-                const x = ((k + 0.5) * w) / hangs;
-                ctx.globalAlpha = 1;
-                ctx.fillStyle = '#15803d';
-                ctx.beginPath();
-                ctx.ellipse(x, 20, 4, 9, 0, 0, Math.PI * 2);
-                ctx.fill();
-                for (let j = 0; j < 5; j++) dot(ctx, x, 32 + j * 8, 3.6, j % 2 ? '#f59e0b' : '#ea580c', 1);
-            }
-
-            // Drifting golden specks
-            if (speckTimer >= 8) {
-                speckTimer -= 8;
-                parts.push({ x: Math.random() * w, y: 20, vx: (Math.random() - 0.5) * 0.2, vy: 0.5 + Math.random() * 0.5, life: 240, max: 240, color: '#ffe6a8', size: 1.2, twinkle: true });
-            }
-            parts = stepParticles(ctx, parts, h, tick, dt);
+            frame(tick, dt);
             ctx.globalAlpha = 1;
-
             if (visible && !document.hidden) raf = requestAnimationFrame(draw);
         };
 
@@ -601,7 +853,7 @@ export const FestiveLights = () => {
         const resume = () => { cancelAnimationFrame(raf); last = 0; if (visible && !document.hidden) raf = requestAnimationFrame(draw); };
         const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; resume(); });
         io.observe(canvas);
-        const onResize = () => { ({ ctx, w, h } = fitCanvas(canvas)); strands = makeStrands(); };
+        const onResize = () => { ({ ctx, w, h } = fitCanvas(canvas)); frame = scene(ctx, w, h); };
         window.addEventListener('resize', onResize);
         document.addEventListener('visibilitychange', resume);
         resume();
@@ -611,7 +863,152 @@ export const FestiveLights = () => {
             window.removeEventListener('resize', onResize);
             document.removeEventListener('visibilitychange', resume);
         };
-    }, []);
+    }, [ref, scene]);
+};
 
+/** Diwali: warm fairy-light curtain, marigold toran and drifting golden specks. */
+const diwaliLightsScene: LoopScene = (ctx, w, h) => {
+    const n = Math.max(8, Math.round(w / 24));
+    const strands = Array.from({ length: n }, (_, i) => ({
+        x: 6 + (i * (w - 12)) / (n - 1),
+        len: h * (0.35 + ((i * 37) % 5) * 0.07 + (i % 2 ? -0.06 : 0)),
+        phase: Math.random() * 6,
+    }));
+    let speckTimer = 0;
+    let parts: Particle[] = [];
+
+    return (tick, dt) => {
+        speckTimer += dt;
+
+        // Warm fairy-light curtain
+        strands.forEach((s, i) => {
+            const sway = Math.sin(tick / 70 + s.phase) * 1.5;
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = 'rgba(60,40,10,0.9)';
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(s.x, 20);
+            ctx.lineTo(s.x + sway, 20 + s.len);
+            ctx.stroke();
+            for (let y = 32; y < 20 + s.len; y += 13) {
+                const f = (y - 20) / s.len, x = s.x + sway * f;
+                const tw = 0.65 + 0.35 * Math.sin(tick / 18 + i * 1.7 + y * 0.3);
+                glow(ctx, x, y, 11, '#ffbe5a', 0.35 * tw);
+                dot(ctx, x, y, 2.2, '#fff3d6', 0.95 * tw + 0.05);
+                dot(ctx, x, y, 1.1, '#ffffff', 1);
+            }
+        });
+
+        // Marigold toran along the top, with hanging strings
+        const beads = Math.round(w / 8);
+        for (let i = 0; i <= beads; i++) {
+            const x = (i / beads) * w, y = 8 + Math.sin((i / beads) * Math.PI * 3) * 4;
+            dot(ctx, x, y, 5.2, i % 2 ? '#f59e0b' : '#fb923c', 1);
+            dot(ctx, x - 1.5, y - 1.5, 2, '#fde68a', 0.7);
+        }
+        const hangs = Math.max(5, Math.round(w / 42));
+        for (let k = 0; k < hangs; k++) {
+            const x = ((k + 0.5) * w) / hangs;
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#15803d';
+            ctx.beginPath();
+            ctx.ellipse(x, 20, 4, 9, 0, 0, Math.PI * 2);
+            ctx.fill();
+            for (let j = 0; j < 5; j++) dot(ctx, x, 32 + j * 8, 3.6, j % 2 ? '#f59e0b' : '#ea580c', 1);
+        }
+
+        // Drifting golden specks
+        if (speckTimer >= 8) {
+            speckTimer -= 8;
+            parts.push({ x: Math.random() * w, y: 20, vx: (Math.random() - 0.5) * 0.2, vy: 0.5 + Math.random() * 0.5, life: 240, max: 240, color: '#ffe6a8', size: 1.2, twinkle: true });
+        }
+        parts = stepParticles(ctx, parts, h, tick, dt);
+    };
+};
+
+/** Christmas: red / green / gold / blue bulbs in swags with a chasing twinkle, a gold star and white sparkles. */
+const BULB_COLORS = ['#ef4444', '#22c55e', '#facc15', '#3b82f6'];
+const BULBS_PER_SWAG = 5;
+
+const twinkleLightsScene: LoopScene = (ctx, w, h) => {
+    const swags = Math.max(3, Math.round(w / 95));
+    const top = 4, sag = 24;
+    const sw = w / swags;
+    const point = (s: number, u: number) => ({ x: s * sw + u * sw, y: top + Math.sin(u * Math.PI) * sag });
+    let sparkles: { x: number; y: number; life: number }[] = [];
+
+    return (tick, dt) => {
+        // Wire
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = '#14532d';
+        ctx.lineWidth = 1.4;
+        for (let s = 0; s < swags; s++) {
+            ctx.beginPath();
+            for (let u = 0; u <= 1.001; u += 0.05) {
+                const p = point(s, u);
+                if (u === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+            }
+            ctx.stroke();
+        }
+
+        // Bulbs: every 4th one lights up fully, and the pattern chases along the wire
+        let n = 0;
+        for (let s = 0; s < swags; s++) {
+            for (let k = 1; k <= BULBS_PER_SWAG; k++, n++) {
+                const p = point(s, k / (BULBS_PER_SWAG + 1));
+                const color = BULB_COLORS[n % BULB_COLORS.length];
+                const lit = (Math.floor(tick / 14) + n) % 4 === 0;
+                const tw = lit ? 1 : 0.55 + 0.25 * Math.sin(tick / 9 + n * 2.1);
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = '#1f2937';
+                ctx.fillRect(p.x - 1.6, p.y, 3.2, 3); // socket
+                glow(ctx, p.x, p.y + 8, lit ? 18 : 12, color, 0.55 * tw);
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.ellipse(p.x, p.y + 8, 3.4, 5.2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                dot(ctx, p.x - 1, p.y + 6, 1.2, '#ffffff', 0.8 * tw);
+            }
+        }
+
+        // Gold star in the middle
+        const sx = w / 2, sy = top + sag + 22, pulse = 0.8 + 0.2 * Math.sin(tick / 10);
+        glow(ctx, sx, sy, 34 * pulse, '#fde047', 0.5);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+            const r = i % 2 ? 5 : 12, a = -Math.PI / 2 + (i * Math.PI) / 5;
+            ctx.lineTo(sx + Math.cos(a) * r, sy + Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // White cross sparkles around the lights
+        if (Math.random() < 0.25 * dt) sparkles.push({ x: Math.random() * w, y: top + Math.random() * Math.min(90, h), life: 40 });
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        sparkles = sparkles.filter(p => {
+            p.life -= dt;
+            ctx.globalAlpha = Math.max(Math.sin((p.life / 40) * Math.PI), 0);
+            ctx.beginPath();
+            ctx.moveTo(p.x - 3, p.y); ctx.lineTo(p.x + 3, p.y);
+            ctx.moveTo(p.x, p.y - 3); ctx.lineTo(p.x, p.y + 3);
+            ctx.stroke();
+            return p.life > 0;
+        });
+    };
+};
+
+export const FestiveLights = () => {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useLoopingCanvas(ref, diwaliLightsScene);
+    return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />;
+};
+
+export const FestiveTwinkleLights = () => {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useLoopingCanvas(ref, twinkleLightsScene);
     return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />;
 };

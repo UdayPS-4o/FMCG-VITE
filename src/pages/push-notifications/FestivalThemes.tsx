@@ -11,7 +11,7 @@ import constants from '../../constants';
  */
 
 type Festival = 'DIWALI' | 'CHRISTMAS' | 'NEW_YEAR' | 'HOLI' | 'EID' | 'CUSTOM';
-type Effect = 'rockets' | 'chakri' | 'lights' | 'none';
+type Effect = 'rockets' | 'chakri' | 'lights' | 'snowfall' | 'twinkle' | 'santa' | 'none';
 
 interface Variant { label: string; bgFrom: string; bgTo: string; accent: string; effect: Effect; }
 interface Theme {
@@ -37,15 +37,21 @@ const FESTIVALS: { key: Festival; label: string }[] = [
 
 // Effects that exist in the app today. Others are listed as "coming soon" so a
 // festival can be scheduled now and its animation added before it starts.
-const EFFECTS: { key: Effect; label: string }[] = [
-    { key: 'rockets', label: 'Rockets' },
-    { key: 'chakri', label: 'Chakri' },
-    { key: 'lights', label: 'Decorative lights' },
-    { key: 'none', label: 'No effect (colours only)' },
+const EFFECT_GROUPS: { label: string; effects: { key: Effect; label: string }[] }[] = [
+    { label: 'Diwali', effects: [
+        { key: 'rockets', label: 'Rockets' },
+        { key: 'chakri', label: 'Chakri' },
+        { key: 'lights', label: 'Decorative lights' },
+    ] },
+    { label: 'Christmas', effects: [
+        { key: 'santa', label: 'Santa sleigh' },
+        { key: 'twinkle', label: 'Twinkle lights' },
+        { key: 'snowfall', label: 'Snowfall' },
+    ] },
 ];
 const COMING_SOON: Record<Festival, string[]> = {
     DIWALI: [],
-    CHRISTMAS: ['Snowfall', 'Twinkle lights'],
+    CHRISTMAS: [],
     NEW_YEAR: ['Fireworks', 'Confetti'],
     HOLI: ['Colour splash'],
     EID: ['Crescent glow'],
@@ -59,9 +65,9 @@ const DEFAULT_VARIANTS: Record<Festival, Variant[]> = {
         { label: 'Lights', bgFrom: '#120a02', bgTo: '#5a2d08', accent: '#ffcf6b', effect: 'lights' },
     ],
     CHRISTMAS: [
-        { label: 'Red', bgFrom: '#7f1d1d', bgTo: '#b91c1c', accent: '#fef3c7', effect: 'none' },
-        { label: 'Green', bgFrom: '#064e3b', bgTo: '#047857', accent: '#fde68a', effect: 'none' },
-        { label: 'Night', bgFrom: '#0f172a', bgTo: '#334155', accent: '#e2e8f0', effect: 'none' },
+        { label: 'Santa', bgFrom: '#5f0f0f', bgTo: '#c81e1e', accent: '#fef3c7', effect: 'santa' },
+        { label: 'Lights', bgFrom: '#064e3b', bgTo: '#047857', accent: '#fde68a', effect: 'twinkle' },
+        { label: 'Snow', bgFrom: '#0f172a', bgTo: '#334155', accent: '#e2e8f0', effect: 'snowfall' },
     ],
     NEW_YEAR: [
         { label: 'Gold', bgFrom: '#0b0b0b', bgTo: '#1f2937', accent: '#facc15', effect: 'none' },
@@ -297,7 +303,12 @@ const FestivalThemes: React.FC = () => {
                                         ))}
                                     </div>
                                     <select className={inputCls} value={v.effect} onChange={e => setVariant(i, { effect: e.target.value as Effect })} aria-label={`Set ${i + 1} effect`}>
-                                        {EFFECTS.map(ef => <option key={ef.key} value={ef.key}>{ef.label}</option>)}
+                                        <option value="none">No effect (colours only)</option>
+                                        {EFFECT_GROUPS.map(g => (
+                                            <optgroup key={g.label} label={g.label}>
+                                                {g.effects.map(ef => <option key={ef.key} value={ef.key}>{ef.label}</option>)}
+                                            </optgroup>
+                                        ))}
                                         {comingSoon.map(c => <option key={c} disabled>{c} (coming soon)</option>)}
                                     </select>
                                 </div>
@@ -317,7 +328,7 @@ const FestivalThemes: React.FC = () => {
 
                 <div className="space-y-3 rounded-lg bg-gray-50 dark:bg-gray-700/30 p-4 border border-gray-200 dark:border-gray-600">
                     <Toggle checked={form.allowSwitch} onChange={v => set('allowSwitch', v)} label="Show theme switch button" hint="Retailers can switch between the colour sets on the home page." />
-                    <Toggle checked={form.effectsEnabled} onChange={v => set('effectsEnabled', v)} label="Play animated effects" hint="Rockets, chakri and lights. Turn off to show festive colours only." />
+                    <Toggle checked={form.effectsEnabled} onChange={v => set('effectsEnabled', v)} label="Play animated effects" hint="Each colour set's effect, like rockets, Santa or snowfall. Turn off to show festive colours only." />
                     <Toggle checked={form.isActive} onChange={v => set('isActive', v)} label="Enabled" hint="Turn off to pause this theme without deleting it." />
                 </div>
 

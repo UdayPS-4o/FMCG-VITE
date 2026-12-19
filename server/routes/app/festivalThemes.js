@@ -9,9 +9,11 @@
  *
  * Each theme has up to 3 "variants" (colour sets). Retailers switch between them
  * with the Theme button on the home page. Each variant has its own effect:
- *   rockets | chakri | lights | none
- * Effects for future festivals (snowfall, fireworks, ...) are added to EFFECTS
- * here and to the app's FestiveEffects component when they are built.
+ *   Diwali:    rockets | chakri | lights
+ *   Christmas: snowfall | twinkle | santa
+ *   none (colours only)
+ * Effects for future festivals are added to EFFECTS here and to the app's
+ * FestiveEffects component when they are built.
  *
  * Mounted on the /api/app router (before the global CMS auth middleware).
  */
@@ -20,7 +22,7 @@ const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 
 const FESTIVALS = ['DIWALI', 'CHRISTMAS', 'NEW_YEAR', 'HOLI', 'EID', 'CUSTOM'];
-const EFFECTS = ['rockets', 'chakri', 'lights', 'none'];
+const EFFECTS = ['rockets', 'chakri', 'lights', 'snowfall', 'twinkle', 'santa', 'none'];
 const HEX = /^#[0-9a-f]{6}$/i;
 const MAX_VARIANTS = 3;
 
