@@ -2807,6 +2807,9 @@ require('./promotions')(router, { requireAppAuth, requireAdminJwtAuth });
 // Profile page: unpaid bills, year-wise ledger, settings, devices, requests
 require('./profile')(router, { requireAppAuth });
 
+// Activity tracking (Order Now taps, live page activity) — app/src/lib/track.ts
+require('./tracking')(router, { requireAdminJwtAuth });
+
 // Scheduled festival themes (admin Notification Suite -> customer app home page)
 require('./festivalThemes')(router, { requireAdminJwtAuth });
 

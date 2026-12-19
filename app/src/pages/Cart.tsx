@@ -3,6 +3,7 @@ import { useStore, type CartItem } from '../context/StoreContext';
 import { ArrowRight, Trash2, Plus, Minus, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { placeOrder, getImageUrl } from '../lib/api';
+import { track } from '../lib/track';
 import { useNavigate } from 'react-router-dom';
 import AnimatedAmount from '../components/AnimatedAmount';
 import OrderPlacedOverlay from '../components/OrderPlacedOverlay';
@@ -81,6 +82,7 @@ const Cart = () => {
             };
 
             const res = await placeOrder(orderData);
+            track({ ev: 'order_placed', path: '/cart', code: String(res?.order?.id || ''), pname: `${cart.length} items · ₹${Math.round(cartTotal)}` });
             setPlaced({
                 id: res?.order?.id,
                 itemCount: cart.length,

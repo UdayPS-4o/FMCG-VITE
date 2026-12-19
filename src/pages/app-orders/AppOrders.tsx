@@ -4,6 +4,7 @@ import PageMeta from '../../components/common/PageMeta';
 import PageBreadcrumb from '../../components/common/PageBreadCrumb';
 import constants from '../../constants';
 import useAuth from '../../hooks/useAuth';
+import { OrderNowClicks, LiveActivity } from './AppActivity';
 
 interface OrderItem {
     productCode?: string;
@@ -54,6 +55,7 @@ const AppOrders: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [activeFilter, setActiveFilter] = useState<StatusFilter>('All');
+    const [view, setView] = useState<'orders' | 'taps' | 'live'>('orders');
     const [actionLoading, setActionLoading] = useState<string | null>(null);
 
     const { user } = useAuth();
@@ -148,6 +150,17 @@ const AppOrders: React.FC = () => {
                 </button>
             </div>
 
+            {/* View switch: orders / Order Now taps / live activity */}
+            <div className="flex gap-1 mb-5 p-1 rounded-xl bg-gray-100 dark:bg-gray-900 w-fit">
+                {([['orders', 'Orders'], ['taps', 'Order Now taps'], ['live', 'Live activity']] as const).map(([v, l]) => (
+                    <button key={v} onClick={() => setView(v)}
+                        className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${view === v ? 'bg-white dark:bg-gray-800 text-brand-500 shadow-sm' : 'text-gray-500 hover:text-brand-500'}`}>
+                        {l}
+                    </button>
+                ))}
+            </div>
+
+            {view === 'taps' ? <OrderNowClicks /> : view === 'live' ? <LiveActivity /> : (<>
             {/* Status filter tabs */}
             <div className="flex gap-2 mb-4 flex-wrap">
                 {STATUS_TABS.map(tab => (
@@ -361,6 +374,7 @@ const AppOrders: React.FC = () => {
                     })}
                 </div>
             )}
+            </>)}
         </>
     );
 };

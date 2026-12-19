@@ -4,6 +4,7 @@ import { fetchProducts, getImageUrl, identifyByPhone } from '../lib/api';
 import { useStore, type Product } from '../context/StoreContext';
 import { slabRange } from '../lib/cartFx';
 import BottomNav from '../components/BottomNav';
+import { track, isLandingProduct } from '../lib/track';
 import {
     ArrowLeft, ShoppingCart, MessageCircle, Package, Tag,
     Loader2, AlertCircle, CheckCircle, Star, User, Sparkles, Phone, X
@@ -183,6 +184,8 @@ const ProductPage = () => {
                 const res = await fetchProducts(1, 1, '', '', '', code.toUpperCase());
                 if (res.data && res.data.length > 0) {
                     setProduct(res.data[0]);
+                    const path = `/product/${code}`;
+                    track({ ev: 'product_open', path, code: res.data[0].CODE, pname: res.data[0].PRODUCT, landing: isLandingProduct(window.location.pathname) });
                 } else {
                     setNotFound(true);
                 }
@@ -220,6 +223,7 @@ const ProductPage = () => {
         const boxes = caseAllowed ? boxQty : 0;
         if (qty + boxes <= 0) return;
         addToCart(product, qty, boxes);
+        track({ ev: 'add_to_cart', path: window.location.pathname, code: product.CODE, pname: product.PRODUCT, qty: `${boxes} ${product.UNIT_2 || 'case'} + ${qty} ${product.UNIT_1 || 'pcs'}` });
         setAddedToCart(true);
         setTimeout(() => setAddedToCart(false), 2000);
     };

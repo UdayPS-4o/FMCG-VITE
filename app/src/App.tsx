@@ -1,5 +1,6 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { trackPage, startTracking, setTrackedPath } from './lib/track';
 import Layout from './components/Layout';
 import Home from './pages/Home';
 import Home2 from './pages/Home2';
@@ -32,12 +33,25 @@ const AuthRoute = ({ children }: { children: React.ReactNode }) => {
 
 import { usePushNotifications } from './hooks/usePushNotifications';
 
+// Sends a page_view on every route change + heartbeats (live activity in admin).
+const RouteTracker = () => {
+  const { pathname } = useLocation();
+  const { user } = useStore();
+  React.useEffect(() => { startTracking(); }, []);
+  React.useEffect(() => {
+    setTrackedPath(pathname);
+    trackPage(pathname);
+  }, [pathname, user?.partyCode]);
+  return null;
+};
+
 function App() {
   // Initialize push notifications
   usePushNotifications();
 
   return (
     <BrowserRouter>
+      <RouteTracker />
       <Routes>
         <Route path="/login" element={<AuthRoute><Login /></AuthRoute>} />
         <Route path="/change-password" element={<ChangePassword />} />
