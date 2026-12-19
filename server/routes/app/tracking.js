@@ -30,6 +30,7 @@ const DEVICES_FILE = path.join(DIR, 'devices.json');
 const ONLINE_MS = 60 * 1000;          // heartbeat every 20 s → online if seen within 60 s
 const LIVE_WINDOW_MS = 30 * 60 * 1000; // "recently active" list
 const IST_MS = 5.5 * 60 * 60 * 1000;
+const BOT_UA = /HeadlessChrome|bot\b|crawler|spider|Lighthouse|facebookexternalhit|WhatsApp\/|Vercel|preview/i;
 const EVENTS = new Set(['page_view', 'heartbeat', 'product_open', 'add_to_cart', 'order_placed', 'leave']);
 
 fs.mkdirSync(DIR, { recursive: true });
@@ -175,6 +176,7 @@ module.exports = (router, { requireAdminJwtAuth }) => {
     // The app posts text/plain (no CORS preflight; also works for keepalive/beacon).
     router.post('/track', express.text({ type: '*/*', limit: '16kb' }), async (req, res) => {
         res.status(204).end();
+        if (BOT_UA.test(req.headers['user-agent'] || '')) return; // link-preview bots / crawlers
         try {
             const raw = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
             const list = Array.isArray(raw.events) ? raw.events.slice(0, 20) : [raw];
