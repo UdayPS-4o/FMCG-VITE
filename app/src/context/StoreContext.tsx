@@ -55,7 +55,10 @@ interface StoreContextType {
     cartTotal: number;
     cartCount: number;
     language: 'en' | 'hi';
+    /** Explicit choice by the retailer (toggle / language popup); remembered app-wide. */
     setLanguage: (lang: 'en' | 'hi') => void;
+    /** True once the retailer has picked a language themselves. */
+    languageChosen: boolean;
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
@@ -70,10 +73,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return [];
     });
     const [isLoading, setIsLoading] = useState(true);
-    const [language, setLanguage] = useState<'en' | 'hi'>(() => {
+    // Hindi by default; a language the retailer picked themselves always wins.
+    const [languageChosen, setLanguageChosen] = useState(() => localStorage.getItem('app_language_chosen') === '1');
+    const [language, setLanguageState] = useState<'en' | 'hi'>(() => {
         const stored = localStorage.getItem('app_language');
-        return (stored === 'en' || stored === 'hi') ? stored : 'en';
+        if (localStorage.getItem('app_language_chosen') === '1' && (stored === 'en' || stored === 'hi')) return stored;
+        return 'hi';
     });
+    const setLanguage = (lang: 'en' | 'hi') => {
+        localStorage.setItem('app_language_chosen', '1');
+        setLanguageChosen(true);
+        setLanguageState(lang);
+    };
 
     // Session expiry: the user is "logged in" from localStorage alone, so a token the
     // server no longer knows (expired / logged out from another device) made every
@@ -240,7 +251,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             login, logout, updateUser,
             cart, addToCart, removeFromCart, restoreCartItem, clearCart,
             cartTotal, cartCount,
-            language, setLanguage,
+            language, setLanguage, languageChosen,
         }}>
             {children}
         </StoreContext.Provider>
