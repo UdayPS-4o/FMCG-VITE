@@ -167,6 +167,46 @@ async function prepareImages(skus, cfg = loadConfig()) {
   return { ok, failed };
 }
 
+// ── card text: {{1}} item, {{2}} MRP, {{3}} rate, {{4}} offer (editable per card in the admin UI) ──
+const CARD_FIXED_LEN = 'Item:  | MRP Rs  | Rate Rs  | Offer:  | Tap Order Now'.length;
+const OV_LIMITS = { name: 40, mrp: 12, rate: 12, offer: 40 };
+/** Clean one card's override { name, mrp, rate, offer } (strings; empty = use product data). */
+function cleanOverride(o) {
+  const out = {};
+  for (const k of Object.keys(OV_LIMITS)) {
+    if (o && o[k] != null) {
+      // WhatsApp params: no new lines / tabs, no 4+ spaces in a row
+      const v = String(o[k]).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, OV_LIMITS[k]);
+      if (v) out[k] = v;
+    }
+  }
+  return out;
+}
+function cardValues(p) {
+  const o = p.override || {};
+  return {
+    name: o.name || clip(p.PRODUCT, 40),
+    mrp: o.mrp || money(p.MRP1),
+    rate: o.rate || money(p.RATE1),
+    offer: o.offer || clip(offerText(p), 40),
+  };
+}
+function cardParams(p, cfg) {
+  const v = cardValues(p);
+  return [v.name, v.mrp, cfg.boldRate === false ? v.rate : `*${v.rate}*`, v.offer];
+}
+/** Length of the card body as WhatsApp shows it (max 160). */
+function cardLength(p, cfg) {
+  return CARD_FIXED_LEN + cardParams(p, cfg).join('').length;
+}
+/** Attach overrides ({ CODE: {name,mrp,rate,offer} }) to products. */
+function withOverrides(skus, overrides = {}) {
+  return skus.map((p) => {
+    const o = cleanOverride(overrides[String(p.CODE).toUpperCase()]);
+    return Object.keys(o).length ? { ...p, override: o } : p;
+  });
+}
+
 // ── AOC payload ───────────────────────────────────────────────────────────────
 function buildComponents(skus, phone, name, cfg) {
   return {
@@ -176,7 +216,7 @@ function buildComponents(skus, phone, name, cfg) {
         const suffix = `${encodeURIComponent(p.CODE)}?phone=${phone}&utm_source=wa_carousel`;
         return {
           header: { image: { link: p.wa_image || p.image_url } },
-          body: { params: [clip(p.PRODUCT, 40), money(p.MRP1), cfg.boldRate === false ? money(p.RATE1) : `*${money(p.RATE1)}*`, clip(offerText(p), 40)] },
+          body: { params: cardParams(p, cfg) },
           buttons: { params: [cfg.buttonParam === 'full' ? cfg.orderLinkBase + suffix : suffix] },
         };
       }),
@@ -212,8 +252,8 @@ function greetingText(co, name) {
   return `Namaste ${n} 🙏\nToday's best *${co.label}* offers from Ekta Enterprises.\nSwipe ➡️ to see all products and tap *Order Now* to order in Case or Pcs.`;
 }
 function cardText(p, cfg) {
-  const rate = cfg.boldRate === false ? money(p.RATE1) : `*${money(p.RATE1)}*`;
-  return `Item: ${clip(p.PRODUCT, 40)} | MRP Rs ${money(p.MRP1)} | Rate Rs ${rate} | Offer: ${clip(offerText(p), 40)} | Tap Order Now`;
+  const [name, mrp, rate, offer] = cardParams(p, cfg);
+  return `Item: ${name} | MRP Rs ${mrp} | Rate Rs ${rate} | Offer: ${offer} | Tap Order Now`;
 }
 function logToInbox({ co, skus, phone, name, messageId, ts, cfg }) {
   try {
@@ -286,6 +326,6 @@ async function sendCampaign({ key, skus, recipients, force = false, onProgress =
 module.exports = {
   DATA_DIR, LOG_DIR, INBOX_LOG_DIR,
   loadConfig, saveConfig, loadProducts, pickSkus, resolveExact, prepareImages,
-  buildComponents, sendCampaign, readLog, sentToday, aocMessageId,
+  buildComponents, sendCampaign, cleanOverride, withOverrides, cardValues, cardLength, readLog, sentToday, aocMessageId,
   inCompany, sendable, whyNot, offerText, bestScheme, money, clip, codeList, num, today,
 };

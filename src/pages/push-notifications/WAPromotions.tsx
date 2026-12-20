@@ -10,7 +10,8 @@ import constants from '../../constants';
  * Backend: server/routes/waPromotions.js + server/services/waCarousel.js.
  */
 
-interface Template { key: string; label: string; template: string; cards: number; brands: string[]; brandPrefix: string; skus: string[]; greeting: string }
+interface CardText { name?: string; mrp?: string; rate?: string; offer?: string }
+interface Template { key: string; label: string; template: string; cards: number; brands: string[]; brandPrefix: string; skus: string[]; greeting: string; overrides?: Record<string, CardText> }
 interface Product { code: string; name: string; brand: string; image: string; mrp: number; rate: number; stock: number; unit1?: string; unit2?: string; mult: number; offer: string; scheme: boolean; sendable: boolean; reason: string }
 interface Subgroup { code: string; name: string; count: number }
 interface Retailer { code: string; name: string; phone: string; place: string; subgroup: string }
@@ -35,6 +36,17 @@ async function call<T>(path: string, opts: RequestInit = {}): Promise<T> {
 }
 
 const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+const clipTo = (s: string, n: number) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// Card caption approved in Meta: "Item: {{1}} | MRP Rs {{2}} | Rate Rs {{3}} | Offer: {{4}} | Tap Order Now" (rate is sent bold)
+const FIXED_LEN = 'Item:  | MRP Rs  | Rate Rs  | Offer:  | Tap Order Now'.length;
+const LIMITS = { name: 40, mrp: 12, rate: 12, offer: 40 } as const;
+const cardValues = (p: Product, o: CardText = {}) => ({
+    name: o.name || clipTo(p.name, 40),
+    mrp: o.mrp || money(p.mrp),
+    rate: o.rate || money(p.rate),
+    offer: o.offer || clipTo(p.offer, 40),
+});
+const captionLength = (v: ReturnType<typeof cardValues>) => FIXED_LEN + v.name.length + v.mrp.length + v.rate.length + 2 + v.offer.length;
 const inCompany = (p: Product, t?: Template) => !!t && ((t.brandPrefix && p.brand.startsWith(t.brandPrefix)) || t.brands.includes(p.brand));
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const panel = 'bg-white dark:bg-gray-800 p-5 rounded-xl shadow-lg border border-gray-100 dark:border-gray-700';
@@ -43,18 +55,55 @@ const stepNo = 'inline-flex items-center justify-center w-6 h-6 rounded-full bg-
 const inputCls = 'w-full p-2.5 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 dark:text-white rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500';
 
 // ── Card (WhatsApp-like) ─────────────────────────────────────────────────────
-const CardFace: React.FC<{ p: Product; compact?: boolean }> = ({ p, compact }) => (
+const CardFace: React.FC<{ p: Product; compact?: boolean; o?: CardText }> = ({ p, compact, o }) => {
+    const v = cardValues(p, o);
+    return (
     <>
         <div className={`${compact ? 'h-24' : 'h-32'} bg-white flex items-center justify-center overflow-hidden`}>
             {p.image ? <img src={p.image} alt="" className="max-h-full max-w-full object-contain" draggable={false} /> : <span className="text-xs text-gray-400">No image</span>}
         </div>
         <div className="p-2 text-[11px] leading-snug text-gray-700 dark:text-gray-200 space-y-0.5">
-            <div className="font-semibold line-clamp-2">{p.name}</div>
-            <div>MRP ₹{money(p.mrp)} · Rate <b>₹{money(p.rate)}</b></div>
-            {!compact && <div className="text-emerald-600 dark:text-emerald-400 line-clamp-2">{p.offer}</div>}
+            <div className="font-semibold line-clamp-2">{compact ? p.name : v.name}</div>
+            <div>MRP ₹{compact ? money(p.mrp) : v.mrp} · Rate <b>₹{compact ? money(p.rate) : v.rate}</b></div>
+            {!compact && <div className="text-emerald-600 dark:text-emerald-400 line-clamp-2">{v.offer}</div>}
         </div>
     </>
-);
+    );
+};
+
+// Edit the four template values of one card (fixed words are part of the approved template).
+const CardEditor: React.FC<{ p: Product; o: CardText; onChange: (o: CardText) => void }> = ({ p, o, onChange }) => {
+    const v = cardValues(p, o);
+    const len = captionLength(v);
+    const edited = Object.values(o).some(Boolean);
+    const field = (k: keyof CardText, label: string, ph: string) => (
+        <label className="block">
+            <span className="text-[10px] font-semibold text-gray-400">{label}</span>
+            <input
+                value={o[k] ?? ''}
+                placeholder={ph}
+                maxLength={LIMITS[k]}
+                inputMode={k === 'mrp' || k === 'rate' ? 'decimal' : undefined}
+                onChange={e => onChange({ ...o, [k]: e.target.value.replace(/[\r\n\t]/g, ' ') })}
+                className={`w-full px-1.5 py-1 text-[11px] rounded border bg-white dark:bg-gray-800 dark:text-white ${o[k] ? 'border-blue-400' : 'border-gray-200 dark:border-gray-600'}`}
+            />
+        </label>
+    );
+    return (
+        <div className="border-t border-gray-200 dark:border-gray-700 p-2 space-y-1 bg-white/60 dark:bg-gray-800/40">
+            {field('name', 'Item', clipTo(p.name, 40))}
+            <div className="grid grid-cols-2 gap-1">
+                {field('mrp', 'MRP Rs', money(p.mrp))}
+                {field('rate', 'Rate Rs', money(p.rate))}
+            </div>
+            {field('offer', 'Offer', clipTo(p.offer, 40))}
+            <div className="flex items-center justify-between pt-0.5">
+                <span className={`text-[10px] ${len > 160 ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>{len}/160</span>
+                {edited && <button onClick={() => onChange({})} className="text-[10px] text-blue-600 hover:underline">Reset text</button>}
+            </div>
+        </div>
+    );
+};
 
 const WAPromotions: React.FC = () => {
     const [templates, setTemplates] = useState<Template[]>([]);
@@ -68,6 +117,8 @@ const WAPromotions: React.FC = () => {
     const tpl = templates.find(t => t.key === tKey);
     const [slots, setSlots] = useState<(string | null)[]>([]);
     const [dirty, setDirty] = useState(false);
+    const [overrides, setOverrides] = useState<Record<string, CardText>>({});
+    const [editing, setEditing] = useState(true);
 
     const [q, setQ] = useState('');
     const [brandOnly, setBrandOnly] = useState(true);
@@ -127,6 +178,7 @@ const WAPromotions: React.FC = () => {
         setTKey(t.key);
         const s: (string | null)[] = Array.from({ length: t.cards }, (_, i) => t.skus[i] || null);
         setSlots(s);
+        setOverrides(t.overrides || {});
         setDirty(false);
         setBrandOnly(t.brands.length > 0 || !!t.brandPrefix);
     };
@@ -177,10 +229,21 @@ const WAPromotions: React.FC = () => {
             setDirty(true);
         } catch (e: any) { toast.error(e.message); }
     };
+    // Edited text only for products currently on a card, empty fields dropped
+    const cardOverrides = () => {
+        const out: Record<string, CardText> = {};
+        for (const c of slots) {
+            if (!c || !overrides[c]) continue;
+            const o = Object.fromEntries(Object.entries(overrides[c]).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v)) as CardText;
+            if (Object.keys(o).length) out[c] = o;
+        }
+        return out;
+    };
+    const setCardText = (code: string, o: CardText) => { setOverrides(prev => ({ ...prev, [code]: o })); setDirty(true); };
     const saveDefault = async () => {
         if (!tpl) return;
         try {
-            await call(`/templates/${tpl.key}`, { method: 'PUT', body: JSON.stringify({ skus: slots.filter(Boolean) }) });
+            await call(`/templates/${tpl.key}`, { method: 'PUT', body: JSON.stringify({ skus: slots.filter(Boolean), overrides: cardOverrides() }) });
             await loadTemplates();
             setDirty(false);
             toast.success(`Saved as the default cards for ${tpl.label}`);
@@ -230,7 +293,8 @@ const WAPromotions: React.FC = () => {
 
     // ── send ─────────────────────────────────────────────────────────────────
     const filled = slots.filter(Boolean).length;
-    const ready = !!tpl && filled === tpl.cards;
+    const tooLong = slots.filter((c): c is string => !!c && !!byCode.get(c) && captionLength(cardValues(byCode.get(c)!, overrides[c])) > 160);
+    const ready = !!tpl && filled === tpl.cards && tooLong.length === 0;
 
     const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const poll = useCallback((id: string, until = Date.now() + 3 * 60 * 1000) => {
@@ -251,7 +315,7 @@ const WAPromotions: React.FC = () => {
         try {
             const j = await call<Job>('/send', {
                 method: 'POST',
-                body: JSON.stringify({ key: tpl.key, skus: slots, audience, testPhone: test ? testPhone : undefined, force }),
+                body: JSON.stringify({ key: tpl.key, skus: slots, overrides: cardOverrides(), audience, testPhone: test ? testPhone : undefined, force }),
             });
             setJob(j);
             toast.success(test ? `Test sending to ${testPhone}` : `Sending to ${j.total} retailers`);
@@ -314,6 +378,7 @@ const WAPromotions: React.FC = () => {
                         <div className={`${stepTitle} mb-0`}><span className={stepNo}>2</span> Drag products onto the {tpl.cards} cards</div>
                         <span className={`ml-2 text-xs font-semibold px-2 py-0.5 rounded-full ${ready ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{filled}/{tpl.cards} filled</span>
                         <div className="ml-auto flex flex-wrap gap-2">
+                            <label className="flex items-center gap-1.5 px-2 text-xs text-gray-600 dark:text-gray-300"><input type="checkbox" checked={editing} onChange={e => setEditing(e.target.checked)} /> Edit card text</label>
                             <button onClick={autoFill} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-blue-600 flex items-center gap-1"><Sparkles size={13} /> Auto-fill empty</button>
                             <button onClick={() => { setSlots(slots.map(() => null)); setDirty(true); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-red-600 flex items-center gap-1"><Trash2 size={13} /> Clear</button>
                             <button onClick={() => selectTemplate(tpl)} disabled={!dirty} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 disabled:opacity-40 flex items-center gap-1"><RefreshCw size={13} /> Reset to saved</button>
@@ -331,16 +396,18 @@ const WAPromotions: React.FC = () => {
                                     onDragOver={e => { e.preventDefault(); setDragOverSlot(i); }}
                                     onDragLeave={() => setDragOverSlot(s => (s === i ? null : s))}
                                     onDrop={e => onDrop(e, i)}
-                                    className={`relative shrink-0 w-40 rounded-xl border-2 overflow-hidden transition-all ${dragOverSlot === i ? 'border-blue-500 scale-[1.03] shadow-lg'
+                                    className={`relative shrink-0 w-48 rounded-xl border-2 overflow-hidden transition-all ${dragOverSlot === i ? 'border-blue-500 scale-[1.03] shadow-lg'
                                         : bad ? 'border-red-400' : p ? 'border-gray-200 dark:border-gray-700' : 'border-dashed border-gray-300 dark:border-gray-600'} bg-gray-50 dark:bg-gray-900/40`}>
                                     <div className="absolute top-1 left-1 z-10 text-[10px] font-bold bg-black/60 text-white rounded px-1.5">{i + 1}</div>
                                     {p ? (
                                         <div draggable onDragStart={e => onDragStart(e, p.code)} className="cursor-grab active:cursor-grabbing">
                                             <button onClick={() => removeAt(i)} className="absolute top-1 right-1 z-10 bg-white/90 dark:bg-gray-800 rounded-full p-0.5 text-gray-500 hover:text-red-600" aria-label="Remove card"><X size={14} /></button>
-                                            <CardFace p={p} />
-                                            <div className="px-2 pb-2 text-[10px] text-gray-400">{p.code}{bad && <span className="text-red-500 font-semibold"> · {p.reason}</span>}</div>
+                                            <CardFace p={p} o={overrides[p.code]} />
+                                            <div className="px-2 pb-2 text-[10px] text-gray-400">{p.code}{bad && <span className="text-red-500 font-semibold"> · {p.reason}</span>}{overrides[p.code] && Object.values(overrides[p.code]).some(Boolean) && <span className="text-blue-600 font-semibold"> · edited</span>}</div>
                                         </div>
-                                    ) : code ? (
+                                    ) : null}
+                                    {p && editing && <CardEditor p={p} o={overrides[p.code] || {}} onChange={o => setCardText(p.code, o)} />}
+                                    {p ? null : code ? (
                                         <div className="h-52 flex flex-col items-center justify-center text-xs text-red-500 p-2 text-center">{code}<br />not in product list
                                             <button onClick={() => removeAt(i)} className="mt-2 underline">remove</button></div>
                                     ) : (
@@ -487,7 +554,8 @@ const WAPromotions: React.FC = () => {
                         {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} Send to {audienceCount ?? '…'} retailers
                     </button>
                 </div>
-                {!ready && tpl && <p className="text-xs text-amber-600 mt-2">Fill all {tpl.cards} cards to send — Meta only accepts exactly the number of cards the template was approved with.</p>}
+                {tpl && filled !== tpl.cards && <p className="text-xs text-amber-600 mt-2">Fill all {tpl.cards} cards to send — Meta only accepts exactly the number of cards the template was approved with.</p>}
+                {tooLong.length > 0 && <p className="text-xs text-red-600 mt-2">Card text is over WhatsApp's 160-character limit on {tooLong.join(', ')} — shorten the item or offer.</p>}
 
                 {job && (
                     <div className="mt-5 p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/30">

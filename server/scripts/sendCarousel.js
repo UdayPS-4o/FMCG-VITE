@@ -68,9 +68,9 @@ function loadRecipients(args) {
     warnings.forEach((w) => console.log(`  ! ${w}`));
     const { ok, failed } = await wa.prepareImages(picked, cfg);
     failed.forEach((w) => console.log(`  ! ${w}`));
-    const skus = ok.slice(0, co.cards);
+    const skus = wa.withOverrides(ok.slice(0, co.cards), co.overrides || {});
     console.log(`\n=== ${co.label} → "${co.template}" (${co.cards} cards) ===`);
-    skus.forEach((p, i) => console.log(`  ${i + 1}. [${p.CODE}] ${wa.clip(p.PRODUCT, 40)} | MRP ${wa.money(p.MRP1)} | Rate ${wa.money(p.RATE1)} | ${wa.offerText(p)}`));
+    skus.forEach((p, i) => console.log(`  ${i + 1}. [${p.CODE}] ${(v => `${v.name} | MRP ${v.mrp} | Rate ${v.rate} | ${v.offer}`)(wa.cardValues(p))}`));
     if (skus.length < co.cards) { console.log(`  ✗ Only ${skus.length} eligible SKUs (need ${co.cards}). Skipped.`); continue; }
     if (args['dry-run']) { console.log(`  (dry run) would send to ${recipients.length} recipient(s).`); continue; }
     const t = await wa.sendCampaign({

@@ -127,6 +127,7 @@ function deliveryStatuses(messageIds, sinceIso) {
 const templateView = (key, co) => ({
   key, label: co.label || key, template: co.template, cards: co.cards,
   brands: co.brands || [], brandPrefix: co.brandPrefix || '', skus: co.skus || [], greeting: co.greeting || '',
+  overrides: co.overrides || {},
 });
 
 router.get('/templates', (req, res) => {
@@ -155,6 +156,15 @@ router.put('/templates/:key', (req, res) => {
   if (!co) return res.status(404).json({ error: 'Unknown template' });
   const b = req.body || {};
   if (b.skus !== undefined) co.skus = wa.codeList(b.skus);
+  if (b.overrides !== undefined) {
+    // keep edited card text only for products on the saved cards
+    const keep = new Set(co.skus || []);
+    co.overrides = {};
+    for (const [code, o] of Object.entries(b.overrides || {})) {
+      const c = wa.cleanOverride(o);
+      if (keep.has(code.toUpperCase()) && Object.keys(c).length) co.overrides[code.toUpperCase()] = c;
+    }
+  }
   if (b.label !== undefined) co.label = String(b.label);
   if (b.template !== undefined) co.template = String(b.template).trim();
   if (b.cards !== undefined) {
@@ -222,14 +232,18 @@ router.post('/audience/count', async (req, res) => {
 
 router.post('/send', async (req, res) => {
   try {
-    const { key, skus: codes, audience, testPhone, force } = req.body || {};
+    const { key, skus: codes, audience, testPhone, force, overrides } = req.body || {};
     const cfg = wa.loadConfig();
     const co = cfg.companies[key];
     if (!co) return res.status(400).json({ error: 'Choose a template' });
     if (running) return res.status(409).json({ error: 'Another send is still running', jobId: running });
 
     const products = await wa.loadProducts();
-    const { skus, warnings } = wa.resolveExact(products, codes);
+    const resolved = wa.resolveExact(products, codes);
+    const warnings = resolved.warnings;
+    const skus = wa.withOverrides(resolved.skus, overrides || {});
+    const tooLong = skus.filter((p) => wa.cardLength(p, cfg) > 160).map((p) => `${p.CODE} (${wa.cardLength(p, cfg)} chars)`);
+    if (tooLong.length) return res.status(400).json({ error: `Card text over WhatsApp's 160-character limit: ${tooLong.join(', ')}. Shorten the item or offer text.` });
     if (warnings.length) return res.status(400).json({ error: `Some cards can't be sent: ${warnings.join('; ')}` });
     if (skus.length !== co.cards) return res.status(400).json({ error: `"${co.template}" needs exactly ${co.cards} cards — you have ${skus.length}` });
     if (new Set(skus.map((p) => p.CODE)).size !== skus.length) return res.status(400).json({ error: 'The same product is on two cards' });
@@ -250,6 +264,7 @@ router.post('/send', async (req, res) => {
     const job = {
       id: crypto.randomBytes(6).toString('hex'),
       key, template: co.template, label: co.label, skus: ok.map((p) => p.CODE),
+      cards: ok.map((p) => ({ code: p.CODE, ...wa.cardValues(p) })),
       audience: testPhone ? { mode: 'test', phone: last10(testPhone) } : audience,
       test: !!testPhone,
       by: (req.user && (req.user.username || req.user.name || req.user.id)) || '',
