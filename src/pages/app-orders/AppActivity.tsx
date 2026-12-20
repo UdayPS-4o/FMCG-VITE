@@ -10,14 +10,14 @@ interface LiveRow {
     key: string; party: string; name: string; phone: string;
     path?: string; code?: string; pname?: string; title?: string;
     lastSeen: number; firstSeen: number; online: boolean; idleSec: number;
-    pages: number; lastAction?: string; ua?: string;
+    pages: number; lastAction?: string; ua?: string; lang?: string;
 }
 interface ClickEvent { ts: number; ev: string; code: string; pname: string; campaign?: string; landing?: boolean; qty?: string }
 interface ClickRow {
     key: string; party: string; name: string; phone: string;
-    taps: number; opens: number; carts: number; orders: number; lastAt: number; events: ClickEvent[];
+    taps: number; opens: number; carts: number; orders: number; lastAt: number; events: ClickEvent[]; lang?: string;
 }
-interface TimelineEvent { ts: number; ev: string; path: string; title?: string; code?: string; pname?: string; landing?: boolean; via?: string }
+interface TimelineEvent { ts: number; ev: string; lang?: string; path: string; title?: string; code?: string; pname?: string; landing?: boolean; via?: string }
 
 const authFetch = async (url: string) => {
     const res = await fetch(`${constants.baseURL}${url}`, {
@@ -45,7 +45,7 @@ const pageName = (p?: string) => (p && PAGE_NAMES.find(([re]) => re.test(p))?.[1
 
 const EV_LABEL: Record<string, string> = {
     product_open: 'Opened product', add_to_cart: 'Added to cart', order_placed: 'Placed order',
-    page_view: 'Viewed', leave: 'Left app',
+    page_view: 'Viewed', leave: 'Left app', language: 'Chose language',
 };
 
 const who = (r: { name: string; phone: string; party: string }) =>
@@ -60,6 +60,18 @@ const who = (r: { name: string; phone: string; party: string }) =>
             <div className="text-xs text-gray-400">Not logged in, opened without a tracked link</div>
         </>
     );
+
+// Language the retailer opted for (hi-default = never picked, app shows Hindi).
+const LangBadge = ({ lang }: { lang?: string }) => {
+    if (!lang) return <span className="text-gray-300">—</span>;
+    const hi = lang.startsWith('hi');
+    return (
+        <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${hi ? 'bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'}`}
+            title={lang === 'hi-default' ? 'Never picked a language; app shows Hindi by default' : 'Picked by the retailer'}>
+            {hi ? 'हिंदी' : 'English'}{lang === 'hi-default' && <span className="font-normal opacity-70"> (default)</span>}
+        </span>
+    );
+};
 
 const card = 'bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700';
 
@@ -77,7 +89,7 @@ function Timeline({ k }: { k: string }) {
                     <span className="w-28 shrink-0 text-gray-400">{fmtTime(e.ts)}</span>
                     <span className="w-28 shrink-0 font-medium text-gray-600 dark:text-gray-300">{EV_LABEL[e.ev] || e.ev}</span>
                     <span className="text-gray-700 dark:text-gray-200 truncate">
-                        {e.pname ? `${e.code} · ${e.pname}` : pageName(e.path)}
+                        {e.ev === 'language' ? <LangBadge lang={e.lang} /> : e.pname ? `${e.code} · ${e.pname}` : pageName(e.path)}
                         {e.landing && <span className="ml-2 text-emerald-600 font-semibold">via WhatsApp link</span>}
                     </span>
                 </div>
@@ -138,7 +150,9 @@ export function OrderNowClicks() {
                                 <div><div className="font-bold text-gray-800 dark:text-white/90 text-base">{r.opens}</div>opens</div>
                                 <div><div className="font-bold text-gray-800 dark:text-white/90 text-base">{r.carts}</div>to cart</div>
                                 <div><div className="font-bold text-gray-800 dark:text-white/90 text-base">{r.orders}</div>orders</div>
+                                <div className="w-28"><div className="h-6 flex items-center justify-center"><LangBadge lang={r.lang} /></div>language</div>
                             </div>
+                            <div className="md:hidden"><LangBadge lang={r.lang} /></div>
                             <div className="text-xs text-gray-400 w-28 text-right">{fmtTime(r.lastAt)}</div>
                         </button>
                         {open === r.key && (
@@ -200,6 +214,7 @@ export function LiveActivity() {
                             <div className="text-xs text-right w-24 shrink-0">
                                 <div className={r.online ? 'text-emerald-600 font-semibold' : 'text-gray-400'}>{r.online ? 'Online' : ago(r.idleSec)}</div>
                                 <div className="text-gray-400">{r.pages} pages</div>
+                                <div className="mt-1"><LangBadge lang={r.lang} /></div>
                             </div>
                         </button>
                         {open === r.key && (

@@ -6,6 +6,7 @@ import constants from '../../constants';
 import { Loader2, Plus, X } from 'lucide-react';
 import InAppPromotions from './InAppPromotions';
 import FestivalThemes from './FestivalThemes';
+import WAPromotions from './WAPromotions';
 
 interface PushToken {
     id: number;
@@ -17,7 +18,7 @@ interface PushToken {
 
 const PushNotifications: React.FC = () => {
     const { user } = useAuth();
-    const [activeTab, setActiveTab] = useState<'PUSH' | 'PROMO' | 'THEMES'>('PUSH');
+    const [activeTab, setActiveTab] = useState<'PUSH' | 'PROMO' | 'THEMES' | 'WA'>('PUSH');
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [loading, setLoading] = useState(false);
     const [serviceWorkerRegistration, setServiceWorkerRegistration] = useState<ServiceWorkerRegistration | null>(null);
@@ -331,6 +332,7 @@ const PushNotifications: React.FC = () => {
                     { key: 'PUSH', label: 'Push Notification' },
                     { key: 'PROMO', label: 'In-App Promotion' },
                     { key: 'THEMES', label: 'Festival Themes' },
+                    { key: 'WA', label: 'WA Promotions' },
                 ] as const).map(t => (
                     <button
                         key={t.key}
@@ -345,7 +347,9 @@ const PushNotifications: React.FC = () => {
                 ))}
             </div>
 
-            {activeTab === 'THEMES' ? (
+            {activeTab === 'WA' ? (
+                <WAPromotions />
+            ) : activeTab === 'THEMES' ? (
                 <FestivalThemes />
             ) : activeTab === 'PROMO' ? (
                 <InAppPromotions usersMetadata={usersMetadata} tokens={tokens} />

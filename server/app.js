@@ -540,6 +540,9 @@ app.use('/api/dashboard', dashboardRoutes);
 const { router: pushRouter } = require('./routes/push');
 app.use('/api/push', pushRouter);
 
+// Notification Suite → WA Promotions (WhatsApp carousel templates)
+app.use('/api/wa-promotions', require('./routes/waPromotions'));
+
 // 12:45 PM IST push reminder to users who haven't marked attendance
 require('./utils/attendanceReminder').startAttendanceReminder();
 

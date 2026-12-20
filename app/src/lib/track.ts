@@ -11,7 +11,8 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/app';
 const HEARTBEAT_MS = 20000;
 
 type TrackEvent = {
-    ev: 'page_view' | 'heartbeat' | 'product_open' | 'add_to_cart' | 'order_placed' | 'leave';
+    ev: 'page_view' | 'heartbeat' | 'product_open' | 'add_to_cart' | 'order_placed' | 'leave' | 'language';
+    lang?: string;
     path?: string;
     title?: string;
     code?: string;
@@ -57,6 +58,15 @@ const entry = (() => {
     } catch { return { path: '', ref: '', campaign: '' }; }
 })();
 
+// Language the retailer is using: what they picked, else Hindi (the app default).
+const currentLang = () => {
+    try {
+        const chosen = localStorage.getItem('app_language_chosen') === '1';
+        const l = localStorage.getItem('app_language');
+        return chosen && (l === 'en' || l === 'hi') ? l : 'hi-default';
+    } catch { return ''; }
+};
+
 let navCount = 0;      // distinct paths visited this load
 let lastPath = '';
 const recent = new Map<string, number>(); // de-dupe identical events (StrictMode, re-renders)
@@ -64,14 +74,14 @@ const recent = new Map<string, number>(); // de-dupe identical events (StrictMod
 export function track(e: TrackEvent) {
     try {
         if (e.ev !== 'heartbeat' && e.ev !== 'leave') {
-            const k = `${e.ev}|${e.path}|${e.code || ''}|${e.qty || ''}`;
+            const k = `${e.ev}|${e.path}|${e.code || ''}|${e.qty || ''}|${e.lang || ''}`;
             const now = Date.now();
             if (now - (recent.get(k) || 0) < 3000) return;
             recent.set(k, now);
         }
         const body = JSON.stringify({
             token: localStorage.getItem('app_token') || '',
-            events: [{ ...e, dev: deviceId, sid: sessionId, ref: e.ref ?? entry.ref, campaign: e.campaign ?? entry.campaign }],
+            events: [{ lang: currentLang(), ...e, dev: deviceId, sid: sessionId, ref: e.ref ?? entry.ref, campaign: e.campaign ?? entry.campaign }],
         });
         const url = `${API_URL}/track`;
         if (e.ev === 'leave' && navigator.sendBeacon) {

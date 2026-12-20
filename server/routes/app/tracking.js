@@ -31,7 +31,7 @@ const ONLINE_MS = 60 * 1000;          // heartbeat every 20 s → online if seen
 const LIVE_WINDOW_MS = 30 * 60 * 1000; // "recently active" list
 const IST_MS = 5.5 * 60 * 60 * 1000;
 const BOT_UA = /HeadlessChrome|bot\b|crawler|spider|Lighthouse|facebookexternalhit|WhatsApp\/|Vercel|preview/i;
-const EVENTS = new Set(['page_view', 'heartbeat', 'product_open', 'add_to_cart', 'order_placed', 'leave']);
+const EVENTS = new Set(['page_view', 'heartbeat', 'product_open', 'add_to_cart', 'order_placed', 'leave', 'language']);
 
 fs.mkdirSync(DIR, { recursive: true });
 
@@ -146,6 +146,7 @@ function applyLive(e) {
         phone: e.phone || prev.phone || '',
         lastSeen: e.ts,
         left: e.ev === 'leave',
+        lang: e.lang || prev.lang || '',
     };
     if (!snap.devices.includes(e.dev)) snap.devices = [...snap.devices, e.dev].slice(-3);
     if (e.ev !== 'heartbeat' && e.ev !== 'leave') {
@@ -197,6 +198,7 @@ module.exports = (router, { requireAdminJwtAuth }) => {
                     campaign: clip(ev.campaign, 30),
                     landing: !!ev.landing,
                     qty: clip(ev.qty, 30),
+                    lang: clip(ev.lang, 12),
                     ua: clip(req.headers['user-agent'], 160),
                 };
                 const who = await identify(base, token);
@@ -231,10 +233,12 @@ module.exports = (router, { requireAdminJwtAuth }) => {
     router.get('/admin/activity/clicks', requireAdminJwtAuth, (req, res) => {
         const days = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 1), 60);
         const byKey = new Map();
+        const langOf = new Map(); // latest language seen per person
         for (let i = days - 1; i >= 0; i--) {
             for (const e of loadDay(istDay(Date.now() - i * 86400000))) {
-                if (!['product_open', 'add_to_cart', 'order_placed'].includes(e.ev)) continue;
                 const key = keyFor(e.party || e.phone ? e : null, e.dev);
+                if (e.lang) langOf.set(key, e.lang);
+                if (!['product_open', 'add_to_cart', 'order_placed'].includes(e.ev)) continue;
                 const g = byKey.get(key) || { key, party: '', name: '', phone: '', taps: 0, opens: 0, carts: 0, orders: 0, lastAt: 0, events: [] };
                 g.party = e.party || g.party; g.name = e.name || g.name; g.phone = e.phone || g.phone;
                 if (e.ev === 'product_open') { g.opens++; if (e.landing) g.taps++; }
@@ -246,7 +250,7 @@ module.exports = (router, { requireAdminJwtAuth }) => {
             }
         }
         const rows = [...byKey.values()]
-            .map(g => ({ ...g, events: g.events.sort((a, b) => b.ts - a.ts).slice(0, 50) }))
+            .map(g => ({ ...g, lang: (live.get(g.key) || {}).lang || langOf.get(g.key) || '', events: g.events.sort((a, b) => b.ts - a.ts).slice(0, 50) }))
             .sort((a, b) => b.lastAt - a.lastAt);
         res.json({
             days,
@@ -267,7 +271,7 @@ module.exports = (router, { requireAdminJwtAuth }) => {
         for (let i = days - 1; i >= 0; i--) {
             for (const e of loadDay(istDay(Date.now() - i * 86400000))) {
                 if (keyFor(e.party || e.phone ? e : null, e.dev) === key) {
-                    out.push({ ts: e.ts, ev: e.ev, path: e.path, title: e.title, code: e.code, pname: e.pname, landing: e.landing, via: e.via });
+                    out.push({ ts: e.ts, ev: e.ev, lang: e.lang, path: e.path, title: e.title, code: e.code, pname: e.pname, landing: e.landing, via: e.via });
                 }
             }
         }

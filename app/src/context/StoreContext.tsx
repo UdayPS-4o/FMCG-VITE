@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { fetchProducts } from '../lib/api';
+import { track } from '../lib/track';
 
 // Types
 export interface User {
@@ -82,8 +83,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     const setLanguage = (lang: 'en' | 'hi') => {
         localStorage.setItem('app_language_chosen', '1');
+        localStorage.setItem('app_language', lang);
         setLanguageChosen(true);
         setLanguageState(lang);
+        track({ ev: 'language', lang, path: window.location.pathname });
     };
 
     // Session expiry: the user is "logged in" from localStorage alone, so a token the

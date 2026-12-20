@@ -1,0 +1,291 @@
+'use strict';
+/**
+ * WhatsApp carousel promotions (Meta carousel templates sent through AOC / CXBot).
+ * Shared by the admin "WA Promotions" tab (routes/waPromotions.js) and the CLI
+ * (scripts/sendCarousel.js). Moved here from src/campaigns/sendCarousel.js.
+ *
+ * Files (server/db is gitignored):
+ *   db/wa-promotions/config.json      templates (key → template, cards, brands, pinned skus, greeting)
+ *   db/wa-promotions/aoc.local.json   { apiKey, from }  — secret, never commit
+ *   db/wa-promotions/logs/<day>.jsonl one line per send
+ *   public/wa-carousel/*.jpg          card images converted to JPEG (WhatsApp needs JPEG/PNG)
+ *
+ * Every send also appears as a "sent" carousel bubble in the WhatsApp Inbox
+ * (webhook-logs/<day>.jsonl, read by routes/whatsapp-ui.js).
+ *
+ * Card "Order Now" button → https://app.ekta-enterprises.com/product/<CODE>?phone=<retailer>&utm_source=wa_carousel
+ * (the ?phone= also attributes the tap in App Orders → Order Now taps).
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+
+const SERVER_DIR = path.join(__dirname, '..');
+const DATA_DIR = path.join(SERVER_DIR, 'db', 'wa-promotions');
+const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const AOC_FILE = path.join(DATA_DIR, 'aoc.local.json');
+const LOG_DIR = path.join(DATA_DIR, 'logs');
+const INBOX_LOG_DIR = path.join(SERVER_DIR, 'webhook-logs');
+const IMAGE_DIR = path.join(SERVER_DIR, 'public', 'wa-carousel');
+const TO_JPEG = path.join(SERVER_DIR, 'scripts', 'to_jpeg.py');
+
+fs.mkdirSync(LOG_DIR, { recursive: true });
+fs.mkdirSync(IMAGE_DIR, { recursive: true });
+
+const DEFAULTS = {
+  productsApi: 'https://server.ekta-enterprises.com/api/app/products?limit=5000',
+  orderLinkBase: 'https://app.ekta-enterprises.com/product/',
+  imageBaseUrl: 'https://server.ekta-enterprises.com/wa-carousel/',
+  language: 'en',
+  maxPerBrand: 2,
+  minMrp: 5,
+  delayMs: 1200,
+  boldRate: true,
+  companies: {},
+};
+
+// ── config ────────────────────────────────────────────────────────────────────
+function loadConfig() {
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* first run */ }
+  return { ...DEFAULTS, ...c, companies: c.companies || {} };
+}
+function saveConfig(cfg) {
+  const tmp = CONFIG_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
+  fs.renameSync(tmp, CONFIG_FILE);
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+const num = (v) => parseFloat(v) || 0;
+const money = (v) => { const n = num(v); return Number.isInteger(n) ? String(n) : n.toFixed(2); };
+const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const codeList = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((c) => String(c).trim().toUpperCase()).filter(Boolean);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const today = () => new Date().toISOString().slice(0, 10);
+
+function inCompany(p, co) {
+  const b = p.brand_code || '';
+  if (co.brandPrefix && b.startsWith(co.brandPrefix)) return true;
+  return (co.brands || []).includes(b);
+}
+function bestScheme(p) {
+  return (p.schemes || []).filter((x) => num(x.discount) > 0).sort((a, b) => num(b.discount) - num(a.discount))[0] || null;
+}
+function offerText(p) {
+  // scheme % + MRP-vs-rate % (same rounding as the app's "% OFF")
+  const parts = [];
+  const s = bestScheme(p);
+  if (s) parts.push(num(s.slab1) > 1 ? `Scheme ${money(s.discount)}% on ${money(s.slab1)}+ pcs` : `Scheme ${money(s.discount)}%`);
+  const mrp = num(p.MRP1), rate = num(p.RATE1);
+  if (mrp > rate && rate > 0) parts.push(`${Math.round(((mrp - rate) / mrp) * 100)}% off MRP`);
+  return parts.join(' + ') || 'Best trade rate';
+}
+const sendable = (p) => /^https:\/\//i.test(p.image_url || '') && num(p.RATE1) > 0 && num(p.stock) > 0;
+const whyNot = (p) => (!p ? 'no such product' : num(p.stock) <= 0 ? 'out of stock' : num(p.RATE1) <= 0 ? 'no rate' : !/^https:\/\//i.test(p.image_url || '') ? 'no image' : '');
+
+// ── products (cached 5 min) ───────────────────────────────────────────────────
+let productCache = { at: 0, list: [] };
+async function loadProducts(force = false) {
+  if (!force && Date.now() - productCache.at < 5 * 60 * 1000 && productCache.list.length) return productCache.list;
+  const res = await fetch(loadConfig().productsApi);
+  if (!res.ok) throw new Error(`products API HTTP ${res.status}`);
+  const j = await res.json();
+  productCache = { at: Date.now(), list: Array.isArray(j) ? j : j.data || [] };
+  return productCache.list;
+}
+
+/**
+ * Pinned codes first (in order), then auto-fill: schemes first, then stock value,
+ * max `maxPerBrand` per brand. Returns { picked, warnings }.
+ */
+function pickSkus(products, co, n, pins = [], exclude = [], cfg = loadConfig()) {
+  const byCode = new Map(products.map((p) => [String(p.CODE).toUpperCase(), p]));
+  const ex = new Set(exclude);
+  const pinned = [], warnings = [];
+  for (const c of pins) {
+    const p = byCode.get(c);
+    if (!p || !sendable(p)) { warnings.push(`${c}: ${whyNot(p)}`); continue; }
+    if (!pinned.includes(p)) pinned.push(p);
+  }
+  const pool = products
+    .filter((p) => inCompany(p, co) && !ex.has(String(p.CODE).toUpperCase()) && !pinned.includes(p))
+    .filter((p) => sendable(p) && num(p.MRP1) >= (cfg.minMrp || 0))
+    .map((p) => ({ p, score: (bestScheme(p) ? 1e9 + num(bestScheme(p).discount) * 1e6 : 0) + num(p.stock) * num(p.RATE1) }))
+    .sort((a, b) => b.score - a.score);
+  const picked = [...pinned], perBrand = {};
+  for (const p of pinned) perBrand[p.brand_code] = (perBrand[p.brand_code] || 0) + 1;
+  const cap = cfg.maxPerBrand || 2;
+  for (const { p } of pool) {
+    if (picked.length >= n) break;
+    if ((perBrand[p.brand_code] || 0) >= cap) continue;
+    perBrand[p.brand_code] = (perBrand[p.brand_code] || 0) + 1;
+    picked.push(p);
+  }
+  for (const { p } of pool) {
+    if (picked.length >= n) break;
+    if (!picked.includes(p)) picked.push(p);
+  }
+  return { picked, warnings };
+}
+
+/** Exact SKUs chosen in the admin UI (no auto-fill). Returns { skus, warnings }. */
+function resolveExact(products, codes) {
+  const byCode = new Map(products.map((p) => [String(p.CODE).toUpperCase(), p]));
+  const skus = [], warnings = [];
+  for (const c of codeList(codes)) {
+    const p = byCode.get(c);
+    if (!p || !sendable(p)) warnings.push(`${c}: ${whyNot(p)}`);
+    else skus.push(p);
+  }
+  return { skus, warnings };
+}
+
+// ── images → JPEG on our own server ──────────────────────────────────────────
+function toJpeg(src, dest) {
+  return new Promise((resolve, reject) => {
+    execFile('python', ['-I', TO_JPEG, src, dest], { timeout: 60000 }, (err, _o, stderr) => {
+      if (err) reject(new Error(String(stderr || err.message).trim().split('\n').pop()));
+      else resolve();
+    });
+  });
+}
+async function hostedImage(p, cfg) {
+  const h = crypto.createHash('md5').update(p.image_url).digest('hex').slice(0, 8);
+  const file = `${String(p.CODE).replace(/[^A-Za-z0-9_-]/g, '')}_${h}.jpg`;
+  const dest = path.join(IMAGE_DIR, file);
+  if (!fs.existsSync(dest)) await toJpeg(p.image_url, dest);
+  return cfg.imageBaseUrl + file;
+}
+async function prepareImages(skus, cfg = loadConfig()) {
+  const ok = [], failed = [];
+  for (const p of skus) {
+    try { ok.push({ ...p, wa_image: await hostedImage(p, cfg) }); }
+    catch (e) { failed.push(`${p.CODE}: image failed (${e.message})`); }
+  }
+  return { ok, failed };
+}
+
+// ── AOC payload ───────────────────────────────────────────────────────────────
+function buildComponents(skus, phone, name, cfg) {
+  return {
+    body: { params: [clip(name || 'Sir', 30)] },
+    carousel: {
+      cards: skus.map((p) => {
+        const suffix = `${encodeURIComponent(p.CODE)}?phone=${phone}&utm_source=wa_carousel`;
+        return {
+          header: { image: { link: p.wa_image || p.image_url } },
+          body: { params: [clip(p.PRODUCT, 40), money(p.MRP1), cfg.boldRate === false ? money(p.RATE1) : `*${money(p.RATE1)}*`, clip(offerText(p), 40)] },
+          buttons: { params: [cfg.buttonParam === 'full' ? cfg.orderLinkBase + suffix : suffix] },
+        };
+      }),
+    },
+  };
+}
+
+function aocClient(cfg) {
+  let f = {};
+  try { f = JSON.parse(fs.readFileSync(AOC_FILE, 'utf8')); } catch { /* env */ }
+  const apiKey = process.env.AOC_API_KEY || f.apiKey;
+  const from = process.env.AOC_WA_FROM || f.from;
+  if (!apiKey || !from) throw new Error('Missing AOC apiKey/from (server/db/wa-promotions/aoc.local.json).');
+  return {
+    async sendTemplate(to, templateName, components, campaignName) {
+      const body = { from, campaignName, to: '+' + to, type: 'template', templateName, language: { code: cfg.language || 'en' }, components };
+      const res = await fetch('https://api.aoc-portal.com/v1/whatsapp', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: apiKey }, body: JSON.stringify(body),
+      });
+      const text = await res.text();
+      let json; try { json = JSON.parse(text); } catch { json = text; }
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`);
+      return json;
+    },
+  };
+}
+const aocMessageId = (res) => (res && res.data && res.data[0] && res.data[0].messageId) || (res && res.id ? res.id + ':1' : null);
+
+// ── WhatsApp Inbox bubble ─────────────────────────────────────────────────────
+function greetingText(co, name) {
+  const n = clip(name || 'Sir', 30);
+  if (co.greeting) return co.greeting.replace(/\{\{1\}\}/g, n);
+  return `Namaste ${n} 🙏\nToday's best *${co.label}* offers from Ekta Enterprises.\nSwipe ➡️ to see all products and tap *Order Now* to order in Case or Pcs.`;
+}
+function cardText(p, cfg) {
+  const rate = cfg.boldRate === false ? money(p.RATE1) : `*${money(p.RATE1)}*`;
+  return `Item: ${clip(p.PRODUCT, 40)} | MRP Rs ${money(p.MRP1)} | Rate Rs ${rate} | Offer: ${clip(offerText(p), 40)} | Tap Order Now`;
+}
+function logToInbox({ co, skus, phone, name, messageId, ts, cfg }) {
+  try {
+    const now = ts ? new Date(ts) : new Date();
+    const entry = {
+      receivedAt: now.toISOString(),
+      source: 'campaigns/sendCarousel',
+      payload: {
+        channel: 'whatsapp', event: 'message_outgoing', source: 'campaigns/sendCarousel',
+        messageId, to: '+91' + phone, name: name || undefined, type: 'template', templateName: co.template,
+        interactiveHeader: `🛍️ ${co.label} — carousel (${skus.length} cards)`,
+        body: greetingText(co, name),
+        carouselCards: skus.map((p) => ({ code: p.CODE, image: p.wa_image || p.image_url, text: cardText(p, cfg), url: cfg.orderLinkBase + encodeURIComponent(p.CODE) })),
+        status: 'sent', timestamp: now.getTime(),
+      },
+    };
+    const line = JSON.stringify(entry) + '\n';
+    fs.appendFileSync(path.join(INBOX_LOG_DIR, `${entry.receivedAt.slice(0, 10)}.jsonl`), line);
+    fs.appendFileSync(path.join(INBOX_LOG_DIR, 'all.jsonl'), line);
+  } catch (e) {
+    console.error(`[waCarousel] inbox log failed for ${phone}: ${e.message}`);
+  }
+}
+
+// ── send logs ─────────────────────────────────────────────────────────────────
+function readLog(day) {
+  try {
+    return fs.readFileSync(path.join(LOG_DIR, `${day}.jsonl`), 'utf8').split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  } catch { return []; }
+}
+const sentToday = (key) => new Set(readLog(today()).filter((l) => l.ok && l.company === key).map((l) => l.phone));
+
+/**
+ * Send one template to many recipients. `skus` must already have wa_image (prepareImages).
+ * onProgress(result) is called after each recipient. `shouldStop()` aborts between sends.
+ */
+async function sendCampaign({ key, skus, recipients, force = false, onProgress = () => {}, shouldStop = () => false, source = 'admin' }) {
+  const cfg = loadConfig();
+  const co = cfg.companies[key];
+  if (!co) throw new Error(`Unknown template "${key}"`);
+  if (skus.length !== co.cards) throw new Error(`Template "${co.template}" needs exactly ${co.cards} cards, got ${skus.length}`);
+  const cx = aocClient(cfg);
+  const day = today();
+  const already = force ? new Set() : sentToday(key);
+  const logFile = path.join(LOG_DIR, `${day}.jsonl`);
+  const totals = { sent: 0, failed: 0, skipped: 0 };
+  for (const r of recipients) {
+    if (shouldStop()) break;
+    if (already.has(r.phone)) { totals.skipped++; onProgress({ phone: r.phone, name: r.name, status: 'skipped', reason: 'already sent this template today' }, totals); continue; }
+    let entry = { ts: new Date().toISOString(), company: key, template: co.template, phone: r.phone, name: r.name || '', skus: skus.map((p) => p.CODE), source };
+    try {
+      const res = await cx.sendTemplate('91' + r.phone, co.template, buildComponents(skus, r.phone, r.name, cfg), `carousel-${key}-${day}`);
+      entry = { ...entry, ok: true, res };
+      logToInbox({ co, skus, phone: r.phone, name: r.name, messageId: aocMessageId(res), ts: entry.ts, cfg });
+      already.add(r.phone);
+      totals.sent++;
+      onProgress({ phone: r.phone, name: r.name, status: 'sent', messageId: aocMessageId(res) }, totals);
+    } catch (err) {
+      entry = { ...entry, ok: false, error: err.message };
+      totals.failed++;
+      onProgress({ phone: r.phone, name: r.name, status: 'failed', reason: err.message }, totals);
+    }
+    fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+    await sleep(cfg.delayMs || 1200);
+  }
+  return totals;
+}
+
+module.exports = {
+  DATA_DIR, LOG_DIR, INBOX_LOG_DIR,
+  loadConfig, saveConfig, loadProducts, pickSkus, resolveExact, prepareImages,
+  buildComponents, sendCampaign, readLog, sentToday, aocMessageId,
+  inCompany, sendable, whyNot, offerText, bestScheme, money, clip, codeList, num, today,
+};
