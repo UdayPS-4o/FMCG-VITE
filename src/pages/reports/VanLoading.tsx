@@ -8,6 +8,7 @@ import RadioSm from '../../components/form/input/RadioSm';
 import Badge from '../../components/ui/badge/Badge';
 import useActivityTracker from '../../hooks/useActivityTracker';
 import useAuth from '../../hooks/useAuth';
+import BarcodeScannerModal from '../../components/common/BarcodeScannerModal';
 
 // Define the structure of van loading data
 interface VanLoadingItem {
@@ -96,6 +97,10 @@ const VanLoadingContent: React.FC = () => {
   const statusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastProcessedTokenRef = useRef<string | null>(null);
   const reportFetchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Camera barcode scanner
+  const [showScanner, setShowScanner] = useState(false);
+  const billNumbersRef = useRef(billNumbers);
+  billNumbersRef.current = billNumbers;
   function normalizeBillToken(raw: string): string | null {
     const cleaned = String(raw).trim().replace(/\s*[-/]\s*/, '-');
     const match = cleaned.match(/^([A-Za-z]+)[-/](\d+)$/);
@@ -113,6 +118,35 @@ const VanLoadingContent: React.FC = () => {
     const unique = Array.from(new Set(normalized));
     return unique;
   }, [billNumbers]);
+
+  // Pull a bill number (e.g. "A-23") out of whatever the invoice barcode encodes:
+  // "A-23", "A/23", "A 23", "A0023", or a longer string containing "A-23".
+  const extractBillFromScan = (text: string): string | null => {
+    // Code39 invoice barcodes may come through with "*" start/stop markers
+    const raw = String(text || '').replace(/\*/g, '').trim();
+    const direct = normalizeBillToken(raw);
+    if (direct) return direct;
+    const compact = raw.replace(/\s+/g, '').match(/^([A-Za-z]{1,4})0*(\d{1,8})$/);
+    if (compact) return `${compact[1].toUpperCase()}-${String(parseInt(compact[2], 10))}`;
+    const embedded = raw.match(/(?:^|[^A-Za-z0-9])([A-Za-z]{1,4})\s*[-/]\s*0*(\d{1,8})(?![0-9])/);
+    if (embedded) return `${embedded[1].toUpperCase()}-${String(parseInt(embedded[2], 10))}`;
+    return null;
+  };
+
+  const handleScannedCode = (text: string): { ok: boolean; message: string } => {
+    const bill = extractBillFromScan(text);
+    if (!bill) return { ok: false, message: `Not a bill number: ${text.slice(0, 40)}` };
+    const current = billNumbersRef.current;
+    const existing = current
+      .split(',')
+      .map(s => normalizeBillToken((s || '').trim()))
+      .filter(Boolean) as string[];
+    if (existing.includes(bill)) return { ok: false, message: `Already added: ${bill}` };
+    const next = `${[...existing, bill].join(', ')}, `;
+    billNumbersRef.current = next;
+    handleBillNumberChange(next);
+    return { ok: true, message: `Added ${bill} (Total ${existing.length + 1})` };
+  };
 
   const removeBill = (token: string) => {
     const remaining = chipBills.filter(b => b !== token);
@@ -1205,6 +1239,23 @@ const VanLoadingContent: React.FC = () => {
             onChange={(v) => handleBillNumberChange(v)}
             hint="Comma will be added automatically after each complete bill number"
             ref={billTextRef}
+          />
+          <button
+            type="button"
+            onClick={() => setShowScanner(true)}
+            className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-900 md:w-auto"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5" aria-hidden="true">
+              <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+              <path d="M7 8v8M10 8v8M13 8v8M16 8v8" />
+            </svg>
+            Scan Invoice Barcode
+          </button>
+          <BarcodeScannerModal
+            open={showScanner}
+            onClose={() => setShowScanner(false)}
+            onScan={handleScannedCode}
+            title="Scan Invoice Barcode"
           />
           <p className="mt-1 font-bold text-gray-800 dark:text-gray-200">
             <span
