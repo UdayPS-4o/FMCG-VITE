@@ -430,14 +430,17 @@ const AppSidebar = React.forwardRef<HTMLElement>((_props, ref) => {
             localStorage.removeItem('token');
             navigate('/login');
           }
-        } else {
+        } else if (response.status === 401 || response.status === 403) {
           localStorage.removeItem('token');
           navigate('/login');
         }
       } catch (error) {
+        // Network not ready (e.g. app just resumed) - keep the session
         console.error('Error fetching user data:', error);
-        localStorage.removeItem('token');
-        navigate('/login');
+        try {
+          const cached = localStorage.getItem('user');
+          if (cached) setUser(JSON.parse(cached));
+        } catch { /* ignore */ }
       }
     };
 

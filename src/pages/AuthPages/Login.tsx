@@ -4,6 +4,7 @@ import PageMeta from "../../components/common/PageMeta";
 import AuthLayout from "./AuthPageLayout";
 import constants from '../../constants';
 import useAuth from '../../hooks/useAuth';
+import { getLastRoute } from '../../utils/lastRoute';
 import { Button, Input } from 'glisse';
 import GlassSurface, { useGlisse } from '../../components/glass/GlassSurface';
 
@@ -37,23 +38,24 @@ const Login: React.FC = () => {
             // Store user details in localStorage
             localStorage.setItem('user', JSON.stringify(data.user));
             
-            // Redirect based on role
-            if (data.user.routeAccess && data.user.routeAccess.includes('Admin')) {
+            // Resume the last page, else redirect based on role
+            const last = getLastRoute(data.user.id);
+            if (last) {
+              window.location.href = last;
+            } else if (data.user.routeAccess && data.user.routeAccess.includes('Admin')) {
               window.location.href = '/dashboard';
             } else {
               window.location.href = '/attendance';
             }
           }
-        } else {
-          // If token is invalid, remove it and user details
+        } else if (response.status === 401 || response.status === 403) {
+          // Token is really invalid/expired - remove it and user details
           localStorage.removeItem('token');
           localStorage.removeItem('user');
           console.error('Failed to authenticate user.');
         }
       } catch (error) {
-        // Handle error if the user is not authenticated
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        // Network not ready - keep the token, just stay on the login screen
         console.error('Authentication check failed:', error);
       }
     };
@@ -79,6 +81,11 @@ const Login: React.FC = () => {
           if (userStr) {
             try {
               const userObj = JSON.parse(userStr);
+              const last = getLastRoute(userObj.id);
+              if (last) {
+                navigate(last);
+                return;
+              }
               if (userObj.routeAccess && userObj.routeAccess.includes('Admin')) {
                 navigate('/dashboard');
                 return;

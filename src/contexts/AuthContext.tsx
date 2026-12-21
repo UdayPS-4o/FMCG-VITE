@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import constants from '../constants';
+import { clearLastRoute } from '../utils/lastRoute';
 
 // Store credentials in native SharedPreferences so background.js CapacitorKV can read them
 const saveCredentialsForBackground = async (token: string, userId: string | number) => {
@@ -146,28 +147,50 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return;
         }
 
-        const response = await fetch(constants.baseURL + '/api/checkIsAuth', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${token}`
+        // Use the cached user only when the server can't be reached (e.g. the
+        // iPhone home-screen app just woke up and the network isn't ready yet).
+        const restoreCachedUser = () => {
+          try {
+            const cached = localStorage.getItem('user');
+            if (cached) setUser(JSON.parse(cached));
+          } catch {
+            /* ignore bad cache */
           }
-        });
+        };
+
+        let response: Response;
+        try {
+          response = await fetch(constants.baseURL + '/api/checkIsAuth', {
+            method: 'GET',
+            headers: {
+              'Authorization': `Bearer ${token}`
+            }
+          });
+        } catch (networkError) {
+          console.warn('Auth check: network unavailable, using cached session', networkError);
+          restoreCachedUser();
+          return;
+        }
 
         if (response.ok) {
           const data = await response.json();
           if (data.authenticated && data.user) {
             setUser(data.user);
+            localStorage.setItem('user', JSON.stringify(data.user));
           } else {
-            // If token is invalid, remove it
             removeToken();
+            localStorage.removeItem('user');
           }
-        } else {
-          // If request fails, remove token
+        } else if (response.status === 401 || response.status === 403) {
+          // Token really is expired/invalid
           removeToken();
+          localStorage.removeItem('user');
+        } else {
+          // Server hiccup (5xx etc.) - don't log the user out
+          restoreCachedUser();
         }
       } catch (error) {
         console.error('Authentication check failed:', error);
-        removeToken();
       } finally {
         setLoading(false);
       }
@@ -224,6 +247,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser(null);
       removeToken();
       localStorage.removeItem('user');
+      clearLastRoute();
       // Clear background runner credentials
       await clearCredentialsForBackground();
       
@@ -233,6 +257,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       console.error('Logout error:', error);
       setUser(null);
       removeToken();
+      localStorage.removeItem('user');
+      clearLastRoute();
       await clearCredentialsForBackground();
       window.location.href = '/login';
     }

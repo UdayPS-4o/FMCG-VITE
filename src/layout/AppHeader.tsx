@@ -58,12 +58,16 @@ const AppHeader: React.FC = () => {
           } else {
             localStorage.removeItem('token');
           }
-        } else {
+        } else if (response.status === 401 || response.status === 403) {
           localStorage.removeItem('token');
         }
       } catch (error) {
+        // Network not ready (e.g. app just resumed) - keep the session
         console.error('Error fetching user data:', error);
-        localStorage.removeItem('token');
+        try {
+          const cached = localStorage.getItem('user');
+          if (cached) setUser(JSON.parse(cached));
+        } catch { /* ignore */ }
       }
     };
 

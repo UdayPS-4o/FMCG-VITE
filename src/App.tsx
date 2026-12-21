@@ -1,5 +1,6 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import React, { useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { getLastRoute, saveLastRoute } from "./utils/lastRoute";
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import SignIn from "./pages/AuthPages/SignIn";
@@ -71,13 +72,34 @@ import WhatsAppInbox from './pages/whatsapp-inbox/WhatsAppInbox';
 
 // Root redirect component
 const RootRedirect = () => {
-  const { getFirstAccessibleRoute, isAuthenticated } = useAuth();
+  const { getFirstAccessibleRoute, isAuthenticated, loading, user } = useAuth();
+
+  // Wait for the saved token to be checked before deciding - otherwise a
+  // relaunch of the home-screen app always bounces to /login.
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <PulseLoadAnimation size="lg" />
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
 
-  return <Navigate to={getFirstAccessibleRoute()} replace />;
+  // Resume the page the user was on before the app was suspended
+  return <Navigate to={getLastRoute(user?.id) || getFirstAccessibleRoute()} replace />;
+};
+
+// Records the current page so it can be resumed after an app relaunch
+const LastRouteTracker = () => {
+  const location = useLocation();
+  const { user } = useAuth();
+  useEffect(() => {
+    if (user) saveLastRoute(user.id, location.pathname + location.search);
+  }, [location.pathname, location.search, user]);
+  return null;
 };
 
 // Protected Route Component
@@ -108,6 +130,8 @@ const AppRoutes = () => {
   useActivityTracker();
 
   return (
+    <>
+    <LastRouteTracker />
     <Routes>
       {/* Root route - redirects to first accessible route */}
       <Route path="/" element={<RootRedirect />} />
@@ -469,6 +493,7 @@ const AppRoutes = () => {
       {/* Fallback Route */}
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </>
   );
 };
 
