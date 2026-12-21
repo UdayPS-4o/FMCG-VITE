@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { decodeCode39Image } from '../../utils/code39Reader';
 
 interface BarcodeScannerModalProps {
   open: boolean;
   onClose: () => void;
   /**
    * Called with the raw decoded text. Return a short message to show as feedback
-   * (e.g. "Added A-23"), with ok=false to show it as an error.
+   * (e.g. "Added A-23"), with ok=false to show it as an error, or null to ignore
+   * the read silently (e.g. a partial fragment of a barcode).
    */
-  onScan: (text: string) => { ok: boolean; message: string };
+  onScan: (text: string) => { ok: boolean; message: string } | null;
   title?: string;
 }
 
@@ -59,6 +61,49 @@ const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose
       return;
     }
 
+    // Shared by both readers (html5-qrcode and our gap-tolerant Code39 reader)
+    const handleDecoded = (decodedText: string) => {
+      const text = (decodedText || '').trim();
+      if (!text) return;
+      const now = Date.now();
+      if (lastReadRef.current.text === text && now - lastReadRef.current.at < REPEAT_COOLDOWN_MS) return;
+      const result = onScanRef.current(text);
+      if (!result) return; // fragment / ignorable read
+      lastReadRef.current = { text, at: now };
+      setFeedback(result);
+      beep(result.ok);
+      if (navigator.vibrate) navigator.vibrate(result.ok ? 80 : [60, 60, 60]);
+    };
+
+    // Our invoices print the blank in "A-  9114" as empty paper, splitting the barcode in
+    // two. Standard decoders can't read that, so also scan raw frames with a reader
+    // that skips the gap.
+    let frameTimer: ReturnType<typeof setInterval> | null = null;
+    const canvas = document.createElement('canvas');
+    const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+    let busy = false;
+    const scanFrame = () => {
+      if (busy || cancelled || !ctx2d) return;
+      const video = document.querySelector(`#${SCANNER_ELEMENT_ID} video`) as HTMLVideoElement | null;
+      if (!video || video.readyState < 2 || !video.videoWidth) return;
+      busy = true;
+      try {
+        const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+        const w = Math.round(video.videoWidth * scale);
+        const h = Math.round(video.videoHeight * scale);
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        ctx2d.drawImage(video, 0, 0, w, h);
+        const img = ctx2d.getImageData(0, 0, w, h);
+        const hit = decodeCode39Image(img.data, w, h);
+        if (hit) handleDecoded(hit);
+      } catch {
+        /* ignore frame errors */
+      } finally {
+        busy = false;
+      }
+    };
+
     const start = async () => {
       setStarting(true);
       try {
@@ -102,17 +147,7 @@ const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose
               advanced: [{ focusMode: 'continuous' } as any],
             },
           } as any,
-          (decodedText: string) => {
-            const text = (decodedText || '').trim();
-            if (!text) return;
-            const now = Date.now();
-            if (lastReadRef.current.text === text && now - lastReadRef.current.at < REPEAT_COOLDOWN_MS) return;
-            lastReadRef.current = { text, at: now };
-            const result = onScanRef.current(text);
-            setFeedback(result);
-            beep(result.ok);
-            if (navigator.vibrate) navigator.vibrate(result.ok ? 80 : [60, 60, 60]);
-          },
+          (decodedText: string) => handleDecoded(decodedText),
           () => {
             /* per-frame "not found" – ignore */
           }
@@ -121,6 +156,7 @@ const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose
           await scanner.stop().catch(() => {});
           return;
         }
+        frameTimer = setInterval(scanFrame, 150);
         try {
           const caps: any = scanner.getRunningTrackCapabilities?.();
           setTorchSupported(Boolean(caps && 'torch' in caps));
@@ -145,6 +181,7 @@ const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose
 
     return () => {
       cancelled = true;
+      if (frameTimer) clearInterval(frameTimer);
       const s = scannerRef.current;
       scannerRef.current = null;
       if (s) {

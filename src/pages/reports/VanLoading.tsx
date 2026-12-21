@@ -133,15 +133,27 @@ const VanLoadingContent: React.FC = () => {
     return null;
   };
 
-  const handleScannedCode = (text: string): { ok: boolean; message: string } => {
+  // Camera scanner only (the hardware scanner types into the textarea and is unaffected)
+  const lastScannedRef = useRef<{ bill: string; at: number }>({ bill: '', at: 0 });
+  const handleScannedCode = (text: string): { ok: boolean; message: string } | null => {
     const bill = extractBillFromScan(text);
-    if (!bill) return { ok: false, message: `Not a bill number: ${text.slice(0, 40)}` };
+    if (!bill) {
+      // Short reads like "A" / "A-" are fragments of the split invoice barcode – ignore quietly
+      if (text.replace(/[^A-Za-z0-9]/g, '').length < 6) return null;
+      return { ok: false, message: `Not a bill number: ${text.slice(0, 40)}` };
+    }
     const current = billNumbersRef.current;
     const existing = current
       .split(',')
       .map(s => normalizeBillToken((s || '').trim()))
       .filter(Boolean) as string[];
-    if (existing.includes(bill)) return { ok: false, message: `Already added: ${bill}` };
+    if (existing.includes(bill)) {
+      // Same bill picked up again right after adding it (both readers / still in view) – stay quiet
+      if (lastScannedRef.current.bill === bill && Date.now() - lastScannedRef.current.at < 4000) return null;
+      lastScannedRef.current = { bill, at: Date.now() };
+      return { ok: false, message: `Already added: ${bill}` };
+    }
+    lastScannedRef.current = { bill, at: Date.now() };
     const next = `${[...existing, bill].join(', ')}, `;
     billNumbersRef.current = next;
     handleBillNumberChange(next);
