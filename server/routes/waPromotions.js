@@ -8,6 +8,7 @@
  *   PUT  /templates/:key            save cards / details { skus, label, template, cards, brands, greeting }
  *   GET  /templates/:key/suggest    auto-picked cards for that template
  *   GET  /products                  all app products, flagged sendable or not
+ *   POST /hindi                     { texts } → { hindi: { english: hindi } } for the card text
  *   GET  /audience                  subgroups + retailers with a mobile number (CMPL debtors)
  *   POST /send                      start a send job { key, skus, audience:{mode,subgroups,users}, testPhone, force }
  *   GET  /jobs                      recent jobs     GET /jobs/:id   one job (+ delivery statuses)
@@ -127,7 +128,7 @@ function deliveryStatuses(messageIds, sinceIso) {
 const templateView = (key, co) => ({
   key, label: co.label || key, template: co.template, cards: co.cards,
   brands: co.brands || [], brandPrefix: co.brandPrefix || '', skus: co.skus || [], greeting: co.greeting || '',
-  overrides: co.overrides || {},
+  overrides: co.overrides || {}, hindi: !!co.hindi,
 });
 
 router.get('/templates', (req, res) => {
@@ -165,6 +166,7 @@ router.put('/templates/:key', (req, res) => {
       if (keep.has(code.toUpperCase()) && Object.keys(c).length) co.overrides[code.toUpperCase()] = c;
     }
   }
+  if (b.hindi !== undefined) co.hindi = !!b.hindi;
   if (b.label !== undefined) co.label = String(b.label);
   if (b.template !== undefined) co.template = String(b.template).trim();
   if (b.cards !== undefined) {
@@ -210,6 +212,17 @@ router.get('/products', async (req, res) => {
     })));
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/hindi', async (req, res) => {
+  try {
+    const { texts } = req.body || {};
+    if (!Array.isArray(texts) || texts.length > 40) return res.status(400).json({ error: 'texts must be a list of up to 40' });
+    res.json({ hindi: await wa.toHindi(texts.map((t) => String(t || '').slice(0, 120))) });
+  } catch (e) {
+    console.error('[waPromotions/hindi]', e.message);
+    res.status(502).json({ error: e.message });
   }
 });
 

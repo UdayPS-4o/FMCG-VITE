@@ -10,8 +10,9 @@ import constants from '../../constants';
  * Backend: server/routes/waPromotions.js + server/services/waCarousel.js.
  */
 
-interface CardText { name?: string; mrp?: string; rate?: string; offer?: string }
-interface Template { key: string; label: string; template: string; cards: number; brands: string[]; brandPrefix: string; skus: string[]; greeting: string; overrides?: Record<string, CardText> }
+// nameHi / offerHi: Hindi typed by hand; otherwise Hindi is derived from the English text
+interface CardText { name?: string; mrp?: string; rate?: string; offer?: string; nameHi?: string; offerHi?: string }
+interface Template { key: string; label: string; template: string; cards: number; brands: string[]; brandPrefix: string; skus: string[]; greeting: string; overrides?: Record<string, CardText>; hindi?: boolean }
 interface Product { code: string; name: string; brand: string; image: string; mrp: number; rate: number; stock: number; unit1?: string; unit2?: string; mult: number; offer: string; scheme: boolean; sendable: boolean; reason: string }
 interface Subgroup { code: string; name: string; count: number }
 interface Retailer { code: string; name: string; phone: string; place: string; subgroup: string }
@@ -47,6 +48,37 @@ const cardValues = (p: Product, o: CardText = {}) => ({
     offer: o.offer || clipTo(p.offer, 40),
 });
 const captionLength = (v: ReturnType<typeof cardValues>) => FIXED_LEN + v.name.length + v.mrp.length + v.rate.length + 2 + v.offer.length;
+// Offer dropdown (English is what is stored, Hindi is shown/sent when the Hindi box is ticked)
+const OFFERS: [string, string][] = [
+    ['SPECIAL PRICE', 'स्पेशल प्राइस'],
+    ['BEST DEAL', 'बेस्ट डील'],
+    ['SUPER SAVER', 'सुपर सेवर'],
+    ['LIMITED STOCK', 'सीमित स्टॉक'],
+    ['MORE DISCOUNT', 'ज़्यादा छूट'],
+    ['BUY NOW', 'अभी खरीदें'],
+    ['BEST CHOICE', 'सबसे अच्छी पसंद'],
+    ['SEASONAL SCHEME', 'सीज़नल स्कीम'],
+    ['LOWEST RATE', 'सबसे कम रेट'],
+    ['NEW ARRIVAL', 'नया माल'],
+    ['TODAY ONLY', 'सिर्फ़ आज'],
+    ['FAST SELLING', 'तेज़ बिकने वाला'],
+];
+const isHindi = (s: string) => /[\u0904-\u0939]/.test(s);
+/** Hindi for the auto-made offers ("Scheme 5% on 12+ pcs + 28% off MRP") and the dropdown ones. */
+const offerHindi = (en: string): string | undefined => {
+    const preset = OFFERS.find(([e]) => e === en.trim().toUpperCase());
+    if (preset) return preset[1];
+    if (en === 'Best trade rate') return 'बेस्ट ट्रेड रेट';
+    const parts = en.split(' + ').map(s => {
+        let m = s.match(/^([\d.]+)% off MRP$/);
+        if (m) return `MRP पर ${m[1]}% छूट`;
+        m = s.match(/^Scheme ([\d.]+)%(?: on ([\d.]+)\+ pcs)?$/);
+        return m ? `${m[2] ? `${m[2]}+ पीस पर ` : ''}${m[1]}% स्कीम` : '';
+    });
+    return parts.every(Boolean) ? parts.join(' + ') : undefined;
+};
+const enName = (p: Product, o: CardText) => (o.name || p.name).trim();
+const enOffer = (p: Product, o: CardText) => (o.offer || p.offer).trim();
 const inCompany = (p: Product, t?: Template) => !!t && ((t.brandPrefix && p.brand.startsWith(t.brandPrefix)) || t.brands.includes(p.brand));
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const panel = 'bg-white dark:bg-gray-800 p-5 rounded-xl shadow-lg border border-gray-100 dark:border-gray-700';
@@ -72,8 +104,9 @@ const CardFace: React.FC<{ p: Product; compact?: boolean; o?: CardText }> = ({ p
 };
 
 // Edit the four template values of one card (fixed words are part of the approved template).
-const CardEditor: React.FC<{ p: Product; o: CardText; onChange: (o: CardText) => void }> = ({ p, o, onChange }) => {
-    const v = cardValues(p, o);
+// `shown` is the text that will be sent (Hindi when ticked); `o` is what has been edited.
+const CardEditor: React.FC<{ p: Product; o: CardText; shown: CardText; hindi: boolean; onChange: (o: CardText) => void }> = ({ p, o, shown, hindi, onChange }) => {
+    const v = cardValues(p, shown);
     const len = captionLength(v);
     const edited = Object.values(o).some(Boolean);
     const field = (k: keyof CardText, label: string, ph: string) => (
@@ -89,14 +122,51 @@ const CardEditor: React.FC<{ p: Product; o: CardText; onChange: (o: CardText) =>
             />
         </label>
     );
+    // Item / Offer: in Hindi mode Hindi typed here is kept as is, English typed here is converted on leaving the box
+    const textField = (k: 'name' | 'offer', label: string, ph: string) => {
+        const kHi = k === 'name' ? 'nameHi' as const : 'offerHi' as const;
+        const value = !hindi ? o[k] ?? '' : o[kHi] ?? (o[k] ? shown[k] ?? '' : '');
+        return (
+            <label className="block">
+                <span className="text-[10px] font-semibold text-gray-400">{label}</span>
+                <input
+                    value={value}
+                    placeholder={hindi ? v[k] : ph}
+                    maxLength={LIMITS[k]}
+                    onChange={e => {
+                        const t = e.target.value.replace(/[\r\n\t]/g, ' ');
+                        onChange(hindi ? { ...o, [kHi]: t } : { ...o, [k]: t, [kHi]: undefined });
+                    }}
+                    onBlur={() => {
+                        const t = o[kHi];
+                        if (!hindi || t === undefined || isHindi(t)) return;
+                        onChange({ ...o, [k]: t.trim(), [kHi]: undefined });
+                    }}
+                    className={`w-full px-1.5 py-1 text-[11px] rounded border bg-white dark:bg-gray-800 dark:text-white ${value ? 'border-blue-400' : 'border-gray-200 dark:border-gray-600'}`}
+                />
+            </label>
+        );
+    };
+    const preset = OFFERS.find(([e]) => e === (o.offer || '').trim().toUpperCase());
+    const offerChoice = o.offerHi ? 'own' : !o.offer ? '' : preset ? preset[0] : 'own';
     return (
         <div className="border-t border-gray-200 dark:border-gray-700 p-2 space-y-1 bg-white/60 dark:bg-gray-800/40">
-            {field('name', 'Item', clipTo(p.name, 40))}
+            {textField('name', 'Item', clipTo(p.name, 40))}
             <div className="grid grid-cols-2 gap-1">
                 {field('mrp', 'MRP Rs', money(p.mrp))}
                 {field('rate', 'Rate Rs', money(p.rate))}
             </div>
-            {field('offer', 'Offer', clipTo(p.offer, 40))}
+            {textField('offer', 'Offer', clipTo(p.offer, 40))}
+            <select
+                aria-label="Choose an offer"
+                value={offerChoice}
+                onChange={e => onChange({ ...o, offer: e.target.value, offerHi: undefined })}
+                className="w-full px-1 py-1 text-[11px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 dark:text-white"
+            >
+                <option value="">Auto: {hindi ? offerHindi(p.offer) || p.offer : p.offer}</option>
+                {offerChoice === 'own' && <option value="own" disabled>Own text</option>}
+                {OFFERS.map(([en, hi]) => <option key={en} value={en}>{hindi ? `${hi} (${en})` : en}</option>)}
+            </select>
             <div className="flex items-center justify-between pt-0.5">
                 <span className={`text-[10px] ${len > 160 ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>{len}/160</span>
                 {edited && <button onClick={() => onChange({})} className="text-[10px] text-blue-600 hover:underline">Reset text</button>}
@@ -119,6 +189,10 @@ const WAPromotions: React.FC = () => {
     const [dirty, setDirty] = useState(false);
     const [overrides, setOverrides] = useState<Record<string, CardText>>({});
     const [editing, setEditing] = useState(true);
+    const [hindi, setHindi] = useState(false);
+    const [hiDict, setHiDict] = useState<Record<string, string>>({});   // english → hindi from the server
+    const [hiFailed, setHiFailed] = useState<string[]>([]);
+    const hiInFlight = useRef(new Set<string>());
 
     const [q, setQ] = useState('');
     const [brandOnly, setBrandOnly] = useState(true);
@@ -179,6 +253,8 @@ const WAPromotions: React.FC = () => {
         const s: (string | null)[] = Array.from({ length: t.cards }, (_, i) => t.skus[i] || null);
         setSlots(s);
         setOverrides(t.overrides || {});
+        setHindi(!!t.hindi);
+        setHiFailed([]);
         setDirty(false);
         setBrandOnly(t.brands.length > 0 || !!t.brandPrefix);
     };
@@ -243,7 +319,7 @@ const WAPromotions: React.FC = () => {
     const saveDefault = async () => {
         if (!tpl) return;
         try {
-            await call(`/templates/${tpl.key}`, { method: 'PUT', body: JSON.stringify({ skus: slots.filter(Boolean), overrides: cardOverrides() }) });
+            await call(`/templates/${tpl.key}`, { method: 'PUT', body: JSON.stringify({ skus: slots.filter(Boolean), overrides: cardOverrides(), hindi }) });
             await loadTemplates();
             setDirty(false);
             toast.success(`Saved as the default cards for ${tpl.label}`);
@@ -259,6 +335,39 @@ const WAPromotions: React.FC = () => {
             toast.success('Template added');
         } catch (e: any) { toast.error(e.message); }
     };
+
+    // ── Hindi ────────────────────────────────────────────────────────────────
+    const toHi = (en: string) => (isHindi(en) ? en : offerHindi(en) || hiDict[en]);
+    /** Card text as it will be sent. */
+    const shownText = (p: Product): CardText => {
+        const o = overrides[p.code] || {};
+        if (!hindi) return o;
+        return { mrp: o.mrp, rate: o.rate, name: o.nameHi || toHi(enName(p, o)) || o.name, offer: o.offerHi || toHi(enOffer(p, o)) || o.offer };
+    };
+    const slotProducts = slots.map(c => (c ? byCode.get(c) : undefined)).filter((p): p is Product => !!p);
+    const notHindi = !hindi ? [] : [...new Set(slotProducts.flatMap(p => {
+        const o = overrides[p.code] || {};
+        return [o.nameHi ? '' : enName(p, o), o.offerHi ? '' : enOffer(p, o)];
+    }).filter(t => t && !toHi(t)))];
+    const hiPending = notHindi.filter(t => !hiFailed.includes(t));
+    const hiStuck = notHindi.filter(t => hiFailed.includes(t));
+    const hiPendingKey = hiPending.join('\n');
+    useEffect(() => {
+        const texts = hiPendingKey.split('\n').filter(t => t && !hiInFlight.current.has(t));
+        if (!texts.length) return;
+        texts.forEach(t => hiInFlight.current.add(t));
+        call<{ hindi: Record<string, string> }>('/hindi', { method: 'POST', body: JSON.stringify({ texts }) })
+            .then(d => {
+                setHiDict(prev => ({ ...prev, ...d.hindi }));
+                setHiFailed(prev => [...prev, ...texts.filter(t => !d.hindi[t])]);
+            })
+            .catch(e => { toast.error(`Hindi: ${e.message}`); setHiFailed(prev => [...prev, ...texts]); })
+            .finally(() => texts.forEach(t => hiInFlight.current.delete(t)));
+    }, [hiPendingKey]);
+    /** Overrides for sending: with Hindi on, the Hindi text goes in as the card's name / offer. */
+    const sendOverrides = () => (hindi
+        ? Object.fromEntries(slotProducts.map(p => [p.code, Object.fromEntries(Object.entries(shownText(p)).filter(([, v]) => v))]))
+        : cardOverrides());
 
     // ── product list ─────────────────────────────────────────────────────────
     const visibleProducts = useMemo(() => {
@@ -293,8 +402,8 @@ const WAPromotions: React.FC = () => {
 
     // ── send ─────────────────────────────────────────────────────────────────
     const filled = slots.filter(Boolean).length;
-    const tooLong = slots.filter((c): c is string => !!c && !!byCode.get(c) && captionLength(cardValues(byCode.get(c)!, overrides[c])) > 160);
-    const ready = !!tpl && filled === tpl.cards && tooLong.length === 0;
+    const tooLong = slots.filter((c): c is string => !!c && !!byCode.get(c) && captionLength(cardValues(byCode.get(c)!, shownText(byCode.get(c)!))) > 160);
+    const ready = !!tpl && filled === tpl.cards && tooLong.length === 0 && hiPending.length === 0;
 
     const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const poll = useCallback((id: string, until = Date.now() + 3 * 60 * 1000) => {
@@ -315,7 +424,7 @@ const WAPromotions: React.FC = () => {
         try {
             const j = await call<Job>('/send', {
                 method: 'POST',
-                body: JSON.stringify({ key: tpl.key, skus: slots, overrides: cardOverrides(), audience, testPhone: test ? testPhone : undefined, force }),
+                body: JSON.stringify({ key: tpl.key, skus: slots, overrides: sendOverrides(), audience, testPhone: test ? testPhone : undefined, force }),
             });
             setJob(j);
             toast.success(test ? `Test sending to ${testPhone}` : `Sending to ${j.total} retailers`);
@@ -379,12 +488,19 @@ const WAPromotions: React.FC = () => {
                         <span className={`ml-2 text-xs font-semibold px-2 py-0.5 rounded-full ${ready ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{filled}/{tpl.cards} filled</span>
                         <div className="ml-auto flex flex-wrap gap-2">
                             <label className="flex items-center gap-1.5 px-2 text-xs text-gray-600 dark:text-gray-300"><input type="checkbox" checked={editing} onChange={e => setEditing(e.target.checked)} /> Edit card text</label>
+                            <label className="flex items-center gap-1.5 px-2 text-xs text-gray-600 dark:text-gray-300" title="Show and send Item and Offer in Hindi"><input type="checkbox" checked={hindi} onChange={e => { setHindi(e.target.checked); setHiFailed([]); setDirty(true); }} /> हिंदी (Hindi){hiPending.length > 0 && <Loader2 size={12} className="animate-spin" />}</label>
                             <button onClick={autoFill} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-blue-600 flex items-center gap-1"><Sparkles size={13} /> Auto-fill empty</button>
                             <button onClick={() => { setSlots(slots.map(() => null)); setDirty(true); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-red-600 flex items-center gap-1"><Trash2 size={13} /> Clear</button>
                             <button onClick={() => selectTemplate(tpl)} disabled={!dirty} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 disabled:opacity-40 flex items-center gap-1"><RefreshCw size={13} /> Reset to saved</button>
                             <button onClick={saveDefault} disabled={!dirty} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white disabled:opacity-40 flex items-center gap-1"><Save size={13} /> Save as default</button>
                         </div>
                     </div>
+
+                    {hiStuck.length > 0 && (
+                        <div className="mb-3 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+                            Still in English: {hiStuck.join(', ')}. Type the Hindi on the card, or <button onClick={() => setHiFailed([])} className="underline font-semibold">try again</button>.
+                        </div>
+                    )}
 
                     {/* slots */}
                     <div className="flex gap-3 overflow-x-auto pb-3">
@@ -402,11 +518,11 @@ const WAPromotions: React.FC = () => {
                                     {p ? (
                                         <div draggable onDragStart={e => onDragStart(e, p.code)} className="cursor-grab active:cursor-grabbing">
                                             <button onClick={() => removeAt(i)} className="absolute top-1 right-1 z-10 bg-white/90 dark:bg-gray-800 rounded-full p-0.5 text-gray-500 hover:text-red-600" aria-label="Remove card"><X size={14} /></button>
-                                            <CardFace p={p} o={overrides[p.code]} />
+                                            <CardFace p={p} o={shownText(p)} />
                                             <div className="px-2 pb-2 text-[10px] text-gray-400">{p.code}{bad && <span className="text-red-500 font-semibold"> · {p.reason}</span>}{overrides[p.code] && Object.values(overrides[p.code]).some(Boolean) && <span className="text-blue-600 font-semibold"> · edited</span>}</div>
                                         </div>
                                     ) : null}
-                                    {p && editing && <CardEditor p={p} o={overrides[p.code] || {}} onChange={o => setCardText(p.code, o)} />}
+                                    {p && editing && <CardEditor p={p} o={overrides[p.code] || {}} shown={shownText(p)} hindi={hindi} onChange={o => setCardText(p.code, o)} />}
                                     {p ? null : code ? (
                                         <div className="h-52 flex flex-col items-center justify-center text-xs text-red-500 p-2 text-center">{code}<br />not in product list
                                             <button onClick={() => removeAt(i)} className="mt-2 underline">remove</button></div>
