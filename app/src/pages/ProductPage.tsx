@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { fetchProducts, getImageUrl, identifyByPhone } from '../lib/api';
 import { useStore, type Product } from '../context/StoreContext';
@@ -6,7 +6,7 @@ import { slabRange } from '../lib/cartFx';
 import BottomNav from '../components/BottomNav';
 import { track, isLandingProduct } from '../lib/track';
 import {
-    ArrowLeft, ShoppingCart, MessageCircle, Package, Tag,
+    ArrowLeft, ArrowRight, ExternalLink, LayoutGrid, ShoppingCart, MessageCircle, Package, Tag,
     Loader2, AlertCircle, CheckCircle, Star, User, Sparkles, Phone, X
 } from 'lucide-react';
 
@@ -17,7 +17,7 @@ const TEXT = {
         notFound: 'Product Not Found', notFoundSub: "This product doesn't exist or may be discontinued.", browse: 'Browse Products',
         welcome: 'Welcome', signedIn: 'Signed in automatically.', itemsAdded: (n: number) => `${n} item${n > 1 ? 's' : ''} added to cart 🛒`,
         code: 'Code', inStock: 'In Stock', outOfStock: 'Out of Stock', off: 'OFF', pack: 'Pack', unit: 'Unit',
-        schemes: 'Available Schemes', buy: 'Buy', browseAll: 'Browse all products →',
+        schemes: 'Available Schemes', buy: 'Buy', browseAll: 'Browse all products', openChrome: 'Open in Chrome',
         case: 'Case', pcs: 'Pcs', qty: 'Qty', total: 'Total',
         addToCart: 'Add to Cart', updateCart: 'Update Cart', added: 'Added!',
         enterPhone: 'Enter your WhatsApp number', phonePh: '10-digit number', go: 'Go',
@@ -31,7 +31,7 @@ const TEXT = {
         notFound: 'प्रोडक्ट नहीं मिला', notFoundSub: 'यह प्रोडक्ट उपलब्ध नहीं है या बंद हो चुका है।', browse: 'प्रोडक्ट देखें',
         welcome: 'स्वागत है', signedIn: 'आप अपने-आप लॉग-इन हो गए हैं।', itemsAdded: (n: number) => `${n} आइटम कार्ट में जोड़े गए 🛒`,
         code: 'कोड', inStock: 'स्टॉक में है', outOfStock: 'स्टॉक में नहीं', off: 'छूट', pack: 'पैक', unit: 'यूनिट',
-        schemes: 'उपलब्ध स्कीम', buy: 'खरीदें', browseAll: 'सभी प्रोडक्ट देखें →',
+        schemes: 'उपलब्ध स्कीम', buy: 'खरीदें', browseAll: 'सभी प्रोडक्ट देखें', openChrome: 'Chrome में खोलें',
         case: 'पेटी', pcs: 'पीस', qty: 'मात्रा', total: 'कुल',
         addToCart: 'कार्ट में जोड़ें', updateCart: 'कार्ट अपडेट करें', added: 'जोड़ दिया!',
         enterPhone: 'अपना व्हाट्सऐप नंबर डालें', phonePh: '10 अंकों का नंबर', go: 'आगे',
@@ -40,6 +40,14 @@ const TEXT = {
         errPhone: 'सही 10 अंकों का व्हाट्सऐप नंबर डालें', errNotReg: 'यह नंबर हमारे पास रजिस्टर्ड नहीं है। संपर्क करें: 8080121020',
         errVerify: 'पहचान नहीं हो पाई। दोबारा कोशिश करें या नीचे व्हाट्सऐप बटन दबाएँ।',
     },
+};
+
+// Android links tapped in WhatsApp open in its own built-in browser ("... WA4A/2.26.x" user agent).
+// An intent: link hands the page over to Chrome; the full URL keeps ?phone= so the retailer stays identified.
+const inWhatsAppAndroid = /Android/i.test(navigator.userAgent) && /WA4A\//.test(navigator.userAgent);
+const chromeUrl = () => {
+    const { host, pathname, search, href } = window.location;
+    return `intent://${host}${pathname}${search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(href)};end`;
 };
 
 const ProductPage = () => {
@@ -69,6 +77,19 @@ const ProductPage = () => {
             <span className={`px-2 py-0.5 rounded-full ${lang === 'hi' ? 'bg-emerald-500 text-white' : 'text-gray-500'}`}>हिं</span>
         </button>
     );
+
+    // Height of the fixed welcome bar + header (the welcome text can wrap to two lines)
+    const [topBarH, setTopBarH] = useState(64);
+    const topBarObserver = useRef<ResizeObserver | null>(null);
+    const topBarRef = useCallback((el: HTMLDivElement | null) => {
+        topBarObserver.current?.disconnect();
+        if (!el) return;
+        const measure = () => setTopBarH(el.offsetHeight);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        topBarObserver.current = new ResizeObserver(measure);
+        topBarObserver.current.observe(el);
+    }, []);
 
     const [product, setProduct] = useState<Product | null>(null);
     const [loading, setLoading] = useState(true);
@@ -273,14 +294,16 @@ const ProductPage = () => {
     const totalPcs = qty + (hasCase ? boxQty * conversion : 0);
     const totalAmount = totalPcs * price;
 
-    const bannerVisible = !!waWelcome;
+    // Opened straight from a link there is no page to go back to, so go to the product list
+    const goBack = () => (isLandingProduct(window.location.pathname) ? navigate('/') : navigate(-1));
 
     return (
         <div className="min-h-screen bg-[#f8f9fa] flex flex-col">
 
+            <div ref={topBarRef} className="fixed top-0 left-0 right-0 z-50">
             {/* ── Welcome banner (auto-identified) ── */}
             {waWelcome && (
-                <div className="fixed top-0 left-0 right-0 z-[60] bg-[#25D366] text-white px-4 py-2.5 flex items-center gap-2 shadow-lg">
+                <div className="bg-[#25D366] text-white px-4 py-2.5 flex items-center gap-2">
                     <Sparkles size={16} className="shrink-0" />
                     <p className="text-sm font-medium flex-1">
                         {t.welcome}, <span className="font-bold">{waWelcome}</span>! {t.signedIn}
@@ -293,9 +316,9 @@ const ProductPage = () => {
             )}
 
             {/* ── Header ── */}
-            <header className={`fixed left-0 right-0 z-50 bg-white border-b border-gray-100 px-4 py-3 ${bannerVisible ? 'top-[44px]' : 'top-0'}`}>
+            <header className="bg-white border-b border-gray-100 px-4 py-3">
                 <div className="flex items-center gap-3">
-                    <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-gray-600 hover:bg-gray-50 rounded-full">
+                    <button onClick={goBack} aria-label="Back" className="p-2 -ml-2 text-gray-600 hover:bg-gray-50 rounded-full">
                         <ArrowLeft size={20} />
                     </button>
                     <div className="flex-1 min-w-0">
@@ -323,9 +346,22 @@ const ProductPage = () => {
                     )}
                 </div>
             </header>
+            </div>
 
             {/* ── Content ── */}
-            <div className={`flex-1 ${user ? 'pb-72' : 'pb-48'} ${bannerVisible ? 'pt-[108px]' : 'pt-[64px]'}`}>
+            <div className={`flex-1 ${user ? 'pb-72' : 'pb-48'}`} style={{ paddingTop: topBarH }}>
+
+                {/* Way into the rest of the catalogue, before anything else */}
+                <div className="flex gap-2 bg-white px-4 pt-3">
+                    <Link to="/" className="flex-1 flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 py-3 text-sm font-bold text-emerald-700 active:scale-95 transition-all">
+                        <LayoutGrid size={16} /> {t.browseAll} <ArrowRight size={16} />
+                    </Link>
+                    {inWhatsAppAndroid && (
+                        <a href={chromeUrl()} className="shrink-0 flex items-center gap-1.5 rounded-xl border border-gray-200 px-3 py-3 text-xs font-semibold text-gray-600 active:scale-95 transition-all">
+                            <ExternalLink size={14} /> {t.openChrome}
+                        </a>
+                    )}
+                </div>
 
                 {/* Product Image */}
                 <div className="bg-white">
@@ -399,10 +435,6 @@ const ProductPage = () => {
                         </div>
                     </div>
                 )}
-
-                <div className="mx-4 mt-3 p-4 bg-white rounded-2xl">
-                    <Link to="/" className="text-emerald-600 text-sm font-medium">{t.browseAll}</Link>
-                </div>
             </div>
 
             {/* ── Fixed Bottom Actions ── */}
