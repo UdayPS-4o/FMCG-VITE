@@ -10,6 +10,8 @@
  *   GET  /products                  all app products, flagged sendable or not
  *   POST /hindi                     { texts } → { hindi: { english: hindi } } for the card text
  *   GET  /audience                  subgroups + retailers with a mobile number (CMPL debtors)
+ *   GET  /skipped                   retailers left out because WhatsApp could not deliver to them
+ *   POST /skipped/allow             { phones } send to them again
  *   POST /send                      start a send job { key, skus, audience:{mode,subgroups,users}, testPhone, force }
  *   GET  /jobs                      recent jobs     GET /jobs/:id   one job (+ delivery statuses)
  *   POST /jobs/:id/stop             stop a running job after the current message
@@ -65,6 +67,13 @@ async function getAudience() {
   return audienceCache.data;
 }
 
+/** Everyone the audience matches, split into who gets the send and who is skipped (earlier delivery failure). */
+async function splitRecipients(audience, cfg) {
+  const all = await resolveRecipients(audience, cfg);
+  const { skip } = syncSkips();
+  return { list: all.filter((r) => !skip[r.phone]), skipped: all.filter((r) => skip[r.phone]) };
+}
+
 async function resolveRecipients(audience = {}, cfg) {
   const { users } = await getAudience();
   const exclude = new Set((cfg.excludePhones || DEFAULT_EXCLUDE).map(last10));
@@ -117,11 +126,50 @@ function deliveryStatuses(messageIds, sinceIso) {
       const st = p.statuses || {};
       const s = st.status;
       if ((rank[s] || 0) > (rank[(out[p.messageId] || {}).status] || 0)) {
-        out[p.messageId] = { status: s, error: st.error ? (st.error.title || st.error.message || st.error.code) : undefined };
+        out[p.messageId] = { status: s, code: st.error ? st.error.code : undefined, error: st.error ? (st.error.title || st.error.message || st.error.code) : undefined };
       }
     }
   }
   return out;
+}
+
+// ── learn from failures: skip retailers WhatsApp could not deliver to ─────────
+const FAIL_REASONS = {
+  131026: 'Number not on WhatsApp, or cannot receive it',
+  131049: 'WhatsApp is limiting marketing messages to this retailer',
+  130472: 'WhatsApp test group, marketing messages blocked',
+};
+let skipSyncAt = 0;
+/** Read delivery results of the last 3 days' campaigns into skipped.json. Returns the skip data. */
+function syncSkips() {
+  const data = wa.loadSkips();
+  if (Date.now() - skipSyncAt < 20 * 1000) return data;
+  const since = new Date(Date.now() - 3 * 86400000).toISOString();
+  const byId = new Map(loadJobHistory().map((j) => [j.id, j]));
+  for (const j of jobs.values()) byId.set(j.id, j);
+  const list = [...byId.values()].filter((j) => !j.test && j.startedAt > since).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const before = JSON.stringify(data);
+  for (const j of list) {
+    let results = j.results;
+    if (!results) {
+      try { results = JSON.parse(fs.readFileSync(path.join(JOB_DIR, `${j.id}.json`), 'utf8')).results || []; } catch { continue; }
+    }
+    const st = deliveryStatuses(results.map((r) => r.messageId), j.startedAt);
+    for (const r of results) {
+      const d = st[r.messageId];
+      if (!d) continue;
+      const old = data.skip[r.phone];
+      if (d.status === 'failed') {
+        if ((data.allowed[r.phone] || '') > j.startedAt || (old && old.at >= j.startedAt)) continue;
+        data.skip[r.phone] = { name: r.name || '', reason: FAIL_REASONS[d.code] || String(d.error || 'Not delivered'), code: d.code, at: j.startedAt, job: j.id };
+      } else if ((d.status === 'delivered' || d.status === 'read') && old && old.at < j.startedAt) {
+        delete data.skip[r.phone]; // a later send got through
+      }
+    }
+  }
+  if (JSON.stringify(data) !== before) wa.saveSkips(data);
+  skipSyncAt = Date.now();
+  return data;
 }
 
 // ── routes ───────────────────────────────────────────────────────────────────
@@ -236,8 +284,30 @@ router.get('/audience', async (req, res) => {
 
 router.post('/audience/count', async (req, res) => {
   try {
-    const list = await resolveRecipients(req.body || {}, wa.loadConfig());
-    res.json({ count: list.length, sample: list.slice(0, 5) });
+    const { list, skipped } = await splitRecipients(req.body || {}, wa.loadConfig());
+    res.json({ count: list.length, skipped: skipped.length, sample: list.slice(0, 5) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/skipped', (req, res) => {
+  try {
+    const { skip } = syncSkips();
+    res.json(Object.entries(skip).map(([phone, s]) => ({ phone, ...s })).sort((a, b) => a.reason.localeCompare(b.reason) || a.name.localeCompare(b.name)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/skipped/allow', (req, res) => {
+  try {
+    const phones = (Array.isArray(req.body && req.body.phones) ? req.body.phones : []).map(last10).filter(validMobile);
+    if (!phones.length) return res.status(400).json({ error: 'phones are required' });
+    const data = syncSkips();
+    for (const p of phones) { delete data.skip[p]; data.allowed[p] = new Date().toISOString(); }
+    wa.saveSkips(data);
+    res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -267,9 +337,10 @@ router.post('/send', async (req, res) => {
       if (!validMobile(d)) return res.status(400).json({ error: 'Test number must be a 10-digit mobile' });
       recipients = [{ phone: d, name: '' }];
     } else {
-      recipients = await resolveRecipients(audience, cfg);
+      skipSyncAt = 0; // use the latest delivery results
+      recipients = (await splitRecipients(audience, cfg)).list;
     }
-    if (!recipients.length) return res.status(400).json({ error: 'No recipients match this audience' });
+    if (!recipients.length) return res.status(400).json({ error: 'No recipients match this audience (retailers with failed delivery are skipped)' });
 
     const { ok, failed } = await wa.prepareImages(skus, cfg);
     if (failed.length) return res.status(400).json({ error: failed.join('; ') });

@@ -50,7 +50,8 @@ function loadRecipients(args) {
     console.log('Pass --company <key> or --today. Templates:', Object.keys(cfg.companies).join(', '));
     process.exit(1);
   }
-  const recipients = loadRecipients(args);
+  const { skip } = wa.loadSkips(); // earlier delivery failures (WA Promotions → "Not sent to")
+  const recipients = loadRecipients(args).filter((r) => !skip[r.phone]);
   if (!args['dry-run'] && !args.list && !recipients.length) { console.error('No recipients. Use --to or --recipients.'); process.exit(1); }
   const products = await wa.loadProducts();
   console.log(`Loaded ${products.length} products.`);

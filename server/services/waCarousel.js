@@ -348,6 +348,20 @@ function logToInbox({ co, skus, phone, name, messageId, ts, cfg }) {
   }
 }
 
+// ── retailers whose last carousel WhatsApp could not deliver ──────────────────
+// skipped.json: { skip: { phone: { name, reason, code, at, job } }, allowed: { phone: iso } }
+const SKIP_FILE = path.join(DATA_DIR, 'skipped.json');
+function loadSkips() {
+  let raw;
+  try { raw = fs.readFileSync(SKIP_FILE, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { skip: {}, allowed: {} }; throw e; }
+  const s = JSON.parse(raw); // a damaged file must stop the send, not silently un-skip everyone
+  return { skip: s.skip || {}, allowed: s.allowed || {} };
+}
+function saveSkips(s) {
+  fs.writeFileSync(SKIP_FILE + '.tmp', JSON.stringify(s, null, 1));
+  fs.renameSync(SKIP_FILE + '.tmp', SKIP_FILE);
+}
+
 // ── send logs ─────────────────────────────────────────────────────────────────
 function readLog(day) {
   try {
@@ -396,6 +410,6 @@ async function sendCampaign({ key, skus, recipients, force = false, onProgress =
 module.exports = {
   DATA_DIR, LOG_DIR, INBOX_LOG_DIR,
   loadConfig, saveConfig, loadProducts, pickSkus, resolveExact, prepareImages,
-  toHindi, checkHindi, buildComponents, sendCampaign, cleanOverride, withOverrides, cardValues, cardLength, readLog, sentToday, aocMessageId,
+  loadSkips, saveSkips, toHindi, checkHindi, buildComponents, sendCampaign, cleanOverride, withOverrides, cardValues, cardLength, readLog, sentToday, aocMessageId,
   inCompany, sendable, whyNot, offerText, bestScheme, money, clip, codeList, num, today,
 };

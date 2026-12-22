@@ -16,6 +16,7 @@ interface Template { key: string; label: string; template: string; cards: number
 interface Product { code: string; name: string; brand: string; image: string; mrp: number; rate: number; stock: number; unit1?: string; unit2?: string; mult: number; offer: string; scheme: boolean; sendable: boolean; reason: string }
 interface Subgroup { code: string; name: string; count: number }
 interface Retailer { code: string; name: string; phone: string; place: string; subgroup: string }
+interface Skipped { phone: string; name: string; reason: string; at: string }
 interface JobResult { phone: string; name?: string; status: 'sent' | 'failed' | 'skipped'; reason?: string; messageId?: string; delivery?: string; deliveryError?: string }
 interface Job {
     id: string; key: string; template: string; label: string; skus: string[]; test: boolean; by?: string;
@@ -205,6 +206,9 @@ const WAPromotions: React.FC = () => {
     const [sgSearch, setSgSearch] = useState('');
     const [userSearch, setUserSearch] = useState('');
     const [audienceCount, setAudienceCount] = useState<number | null>(null);
+    const [skippedCount, setSkippedCount] = useState(0);
+    const [skipped, setSkipped] = useState<Skipped[]>([]);
+    const [skippedOpen, setSkippedOpen] = useState(false);
 
     const [testPhone, setTestPhone] = useState('');
     const [force, setForce] = useState(false);
@@ -226,6 +230,14 @@ const WAPromotions: React.FC = () => {
     }, []);
     const loadJobs = useCallback(() => call<Job[]>('/jobs').then(setJobs).catch(() => {}), []);
 
+    const loadSkipped = useCallback(() => call<Skipped[]>('/skipped').then(setSkipped).catch(() => {}), []);
+    const allowAgain = async (phones: string[]) => {
+        try {
+            await call('/skipped/allow', { method: 'POST', body: JSON.stringify({ phones }) });
+            await loadSkipped();
+        } catch (e) { toast.error((e as Error).message); }
+    };
+
     useEffect(() => {
         (async () => {
             try {
@@ -245,6 +257,7 @@ const WAPromotions: React.FC = () => {
             }
         })();
         loadJobs();
+        loadSkipped();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -385,11 +398,11 @@ const WAPromotions: React.FC = () => {
     useEffect(() => {
         setAudienceCount(null);
         const t = setTimeout(() => {
-            call<{ count: number }>('/audience/count', { method: 'POST', body: JSON.stringify(audience) })
-                .then(d => setAudienceCount(d.count)).catch(() => setAudienceCount(null));
+            call<{ count: number; skipped: number }>('/audience/count', { method: 'POST', body: JSON.stringify(audience) })
+                .then(d => { setAudienceCount(d.count); setSkippedCount(d.skipped || 0); }).catch(() => setAudienceCount(null));
         }, 250);
         return () => clearTimeout(t);
-    }, [audience]);
+    }, [audience, skipped]);
 
     const toggle = (list: string[], v: string, set: (x: string[]) => void) => set(list.includes(v) ? list.filter(x => x !== v) : [...list, v]);
     const sgFiltered = subgroups.filter(s => !sgSearch || `${s.code} ${s.name}`.toLowerCase().includes(sgSearch.toLowerCase()));
@@ -412,9 +425,9 @@ const WAPromotions: React.FC = () => {
             setJob(j);
             if (j.state === 'running' || Date.now() < until) {
                 pollRef.current = setTimeout(() => poll(id, until), j.state === 'running' ? 2000 : 8000);
-            } else loadJobs();
+            } else { loadJobs(); loadSkipped(); }
         }).catch(() => {});
-    }, [loadJobs]);
+    }, [loadJobs, loadSkipped]);
     useEffect(() => () => { if (pollRef.current) clearTimeout(pollRef.current); }, []);
 
     const send = async (test: boolean) => {
@@ -644,6 +657,26 @@ const WAPromotions: React.FC = () => {
                 <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-sm font-semibold">
                     <Users size={15} /> {audienceCount === null ? 'Counting…' : `${audienceCount} retailer${audienceCount === 1 ? '' : 's'} with WhatsApp numbers`}
                 </div>
+                {skippedCount > 0 && <p className="text-xs text-amber-700 dark:text-amber-400 mt-2">{skippedCount} more in this audience will be skipped because their last message failed.</p>}
+                {skipped.length > 0 && (
+                    <div className="mt-2">
+                        <button onClick={() => setSkippedOpen(v => !v)} className="text-xs font-semibold text-blue-600 hover:underline">{skippedOpen ? 'Hide' : 'Show'} skipped retailers ({skipped.length})</button>
+                        {skippedOpen && (
+                            <div className="mt-2 max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-700">
+                                {skipped.map(s => (
+                                    <div key={s.phone} className="flex items-center gap-3 px-3 py-2 text-xs">
+                                        <span className="font-mono text-gray-400">{s.phone}</span>
+                                        <span className="flex-1 min-w-0">
+                                            <span className="font-medium text-gray-800 dark:text-gray-100">{s.name}</span>
+                                            <span className="block text-gray-400">{s.reason} · {fmt(s.at)}</span>
+                                        </span>
+                                        <button onClick={() => allowAgain([s.phone])} className="shrink-0 text-blue-600 font-semibold hover:underline">Send again next time</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
                 {mode !== 'user' && excludePhones.length > 0 && (
                     <p className="text-xs text-gray-400 mt-2">Your own numbers ({excludePhones.join(', ')}) are left out of All / Subgroup sends. Use "Send test" for them.</p>
                 )}
