@@ -9,6 +9,7 @@ import useAttendanceCheck from "../hooks/useAttendanceCheck";
 import usePushSubscription from "../hooks/usePushSubscription";
 import useLiveLocationTracking from "../hooks/useLiveLocationTracking";
 import useSmoothScroll from "../hooks/useSmoothScroll";
+import ErrorBoundary from "../components/common/ErrorBoundary";
 import GlobalMessageNotification from "../components/common/GlobalMessageNotification";
 import { PulseLoadAnimation } from "../components/ui/loading";
 
@@ -96,7 +97,7 @@ const LayoutContent: React.FC = () => {
   return (
     <div className="min-h-screen xl:flex bg-gray-50 dark:bg-gray-900">
       {/* Global Message Notification - appears on all pages */}
-      <GlobalMessageNotification />
+      <ErrorBoundary silent><GlobalMessageNotification /></ErrorBoundary>
       
       {/* Mobile backdrop for sidebar */}
       {!shouldHideNavigation && <Backdrop />}
@@ -123,7 +124,7 @@ const LayoutContent: React.FC = () => {
           // On mobile it is sticky and already takes its own space.
           style={showHeader && isDesktop ? { paddingTop: '4rem' } : undefined}
         >
-          <Outlet />
+          <ErrorBoundary resetKey={location.pathname}><Outlet /></ErrorBoundary>
         </div>
         {/* Only show bottom navigation if attendance is marked or on attendance/login pages */}
         {!shouldHideNavigation && <BottomNav />}

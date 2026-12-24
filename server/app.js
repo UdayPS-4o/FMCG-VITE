@@ -167,17 +167,13 @@ const pdfRoutes = require('./routes/get/pdf');
 app.use("/api/generate-pdf", pdfRoutes.router);
 
 // Add the internal data route BEFORE the main middleware
+const { requireStaff } = require('./middleware/staffAuth');
 const internalInvoiceDataRoutes = require('./routes/get/internalInvoiceData');
-app.use("/api/internal/invoice-data", internalInvoiceDataRoutes);
+app.use("/api/internal/invoice-data", requireStaff(), internalInvoiceDataRoutes);
 
 // use external routes from ./routes/login.js
 const loginRoutes = require('./routes/login');
-const stockRoutes = require('./routes/stock');
 app.use(loginRoutes);
-app.use(stockRoutes);
-// Register reports routes
-const reportRoutes = require('./routes/reports');
-app.use('/api/reports', reportRoutes);  // this is the main route for the reports
 
 // App Routes
 const appRoutes = require('./routes/app/index');
@@ -531,6 +527,12 @@ app.use('/api/backup', (req, res) => {
 // Apply this BEFORE routes that need authentication
 const middleware = require('./routes/middleware');
 app.use(middleware);
+
+// Stock and reports need a logged-in user, so they are mounted after the middleware
+const stockRoutes = require('./routes/stock');
+app.use(stockRoutes);
+const reportRoutes = require('./routes/reports');
+app.use('/api/reports', reportRoutes);  // this is the main route for the reports
 
 const dashboardRoutes = require('./routes/dashboard');
 app.use('/api/dashboard/kpis', require('./routes/dashboard-kpis'));

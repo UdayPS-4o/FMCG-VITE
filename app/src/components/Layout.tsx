@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import BottomNav from './BottomNav';
+import ErrorBoundary from './ErrorBoundary';
 import CartFxLayer from './CartFxLayer';
 import WelcomeSplash from './WelcomeSplash';
 import LiveOrderBanner from './LiveOrderBanner';
@@ -13,6 +14,7 @@ import { FestivalThemeProvider } from '../context/FestivalThemeContext';
 
 const LayoutShell = () => {
     const { language, user } = useStore();
+    const { pathname } = useLocation();
     const { variant: festive } = useFestivalTheme();
     const [banners, setBanners] = useState<any[]>([]);
 
@@ -42,7 +44,7 @@ const LayoutShell = () => {
         // data-festive: index.css makes page backgrounds transparent and text on them light,
         // so the festival colours from <FestiveBackdrop /> show on every page
         <div className="flex flex-col min-h-screen relative bg-gray-50" data-festive={festive ? '' : undefined}>
-            <FestiveBackdrop />
+            <ErrorBoundary silent><FestiveBackdrop /></ErrorBoundary>
 
             {banners.length > 0 && (
                 <div className="sticky top-0 z-50 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 shadow-md overflow-hidden">
@@ -71,12 +73,12 @@ const LayoutShell = () => {
                 </div>
             )}
             <main className="flex-1 pb-[calc(96px+env(safe-area-inset-bottom))]"> {/* Add padding bottom to avoid overlap with nav */}
-                <Outlet />
+                <ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary>
             </main>
-            <CartFxLayer />
-            <LiveOrderBanner />
-            {user && <WelcomeSplash name={user.name} language={language} />}
-            {user && <PromotionPopup />}
+            <ErrorBoundary silent><CartFxLayer /></ErrorBoundary>
+            <ErrorBoundary silent><LiveOrderBanner /></ErrorBoundary>
+            {user && <ErrorBoundary silent><WelcomeSplash name={user.name} language={language} /></ErrorBoundary>}
+            {user && <ErrorBoundary silent><PromotionPopup /></ErrorBoundary>}
             <BottomNav />
         </div>
     );

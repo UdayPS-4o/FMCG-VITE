@@ -6,6 +6,7 @@ const XLSX = require('xlsx');
 const axios = require('axios');
 const { getDbfData } = require('./utilities'); // Assuming utilities are in the same directory or adjust path
 const { readDbf } = require('../utils/dbfTable');
+const { requireStaff } = require('../middleware/staffAuth');
 const { readGstCredentials } = require('../utils/gstCredentials');
 require('dotenv').config();
 
@@ -27,6 +28,7 @@ router.use(gstPortalRoutes);
 
 // Import PNB Statement routes
 const pnbStatementRoutes = require('./reports/pnbStatement');
+router.use('/pnb-statement', requireStaff('Admin')); // bank data: same access as the page
 router.use(pnbStatementRoutes);
 
 // Function to parse date strings (YYYY-MM-DD)

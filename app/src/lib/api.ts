@@ -12,6 +12,12 @@ const authHeaders = () => ({
     'Authorization': `Bearer ${getToken()}`,
 });
 
+// A reply of the wrong shape counts as a failed load, so pages never try to draw it.
+const asList = (data: unknown) => {
+    if (!Array.isArray(data)) throw new Error('Unexpected reply from server');
+    return data;
+};
+
 // ── Auth ─────────────────────────────────────────────────────────────────────
 
 export const loginUser = async (loginId: string, password: string) => {
@@ -86,7 +92,7 @@ export const getMe = async () => {
 export const fetchActiveSchemes = async () => {
     const res = await fetch(`${API_URL}/schemes/active`);
     if (!res.ok) throw new Error('Failed to fetch schemes');
-    return res.json();
+    return asList(await res.json());
 };
 
 // ── In-app promotions ────────────────────────────────────────────────────────
@@ -151,13 +157,15 @@ export const fetchProducts = async (page = 1, limit = 20, query = '', brand = ''
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${API_URL}/products?page=${page}&limit=${limit}${q}${b}${s}${c}`, { headers });
     if (!res.ok) throw new Error('Failed to fetch products');
-    return res.json();
+    const data = await res.json();
+    asList(data?.data);
+    return data;
 };
 
 export const fetchBrands = async () => {
     const res = await fetch(`${API_URL}/brands?t=${Date.now()}`);
     if (!res.ok) throw new Error('Failed to fetch brands');
-    return res.json();
+    return asList(await res.json());
 };
 
 /**
@@ -270,13 +278,13 @@ export const sendProfileRequest = (body: {
 export const getOrders = async () => {
     const res = await fetch(`${API_URL}/orders`, { headers: authHeaders() });
     if (!res.ok) throw new Error('Failed to fetch orders');
-    return res.json();
+    return asList(await res.json());
 };
 
 export const getPastInvoices = async () => {
     const res = await fetch(`${API_URL}/past-invoices`, { headers: authHeaders() });
     if (!res.ok) throw new Error('Failed to fetch past invoices');
-    return res.json();
+    return asList(await res.json());
 };
 
 export const getInvoiceData = async (series: string, billNo: string | number) => {

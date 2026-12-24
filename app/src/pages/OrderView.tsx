@@ -5,6 +5,7 @@ import { getOrders, fetchProducts, updateOrder, getImageUrl } from '../lib/api';
 import { flyManyToCart } from '../lib/cartFx';
 import { ORDER_REFRESH_EVENT } from '../lib/orderEvents';
 import { useStore, type Product } from '../context/StoreContext';
+import LoadError from '../components/LoadError';
 import OrderTracker from '../components/OrderTracker';
 
 interface OrderItem {
@@ -48,6 +49,7 @@ const OrderView = () => {
     
     const [order, setOrder] = useState<Order | null>(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [addedItemId, setAddedItemId] = useState<string | null>(null);
 
     // Edit state
@@ -66,6 +68,7 @@ const OrderView = () => {
         if (!silent) setLoading(true);
         getOrders()
             .then(orders => {
+                setLoadError(false);
                 const found = orders.find((o: Order) => o.id === id);
                 if (found) {
                     setOrder(found);
@@ -80,7 +83,7 @@ const OrderView = () => {
                     setEditItems(initItems);
                 }
             })
-            .catch(console.error)
+            .catch(err => { console.error(err); setLoadError(true); })
             .finally(() => setLoading(false));
     };
 
@@ -287,8 +290,14 @@ const OrderView = () => {
     if (!order) {
         return (
             <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center">
-                <Package size={48} className="text-gray-300 mb-4" />
-                <p className="text-gray-500">{language === 'en' ? 'Order not found.' : 'ऑर्डर नहीं मिला।'}</p>
+                {loadError ? (
+                    <LoadError en={language === 'en'} onRetry={() => loadOrder()} />
+                ) : (
+                    <>
+                        <Package size={48} className="text-gray-300 mb-4" />
+                        <p className="text-gray-500">{language === 'en' ? 'Order not found.' : 'ऑर्डर नहीं मिला।'}</p>
+                    </>
+                )}
                 <button onClick={() => navigate(-1)} className="mt-4 text-indigo-600 font-semibold">{language === 'en' ? 'Go Back' : 'वापस जाएं'}</button>
             </div>
         );

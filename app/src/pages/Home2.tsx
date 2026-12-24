@@ -265,13 +265,12 @@ const Home2 = () => {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [sortOrder, setSortOrder] = useState('');
-  const { cart, cartTotal, language } = useStore();
+  const { cartCount, cartTotal, language } = useStore();
   const navigate = useNavigate();
   const loadingRef = useRef(false);
   const observer = useRef<IntersectionObserver | null>(null);
   const currentSortRef = useRef(sortOrder);
   const currentBrandRef = useRef(activeBrand);
-  const cartCount = cart.reduce((s, i) => s + i.totalQty, 0);
 
   useEffect(() => {
     currentSortRef.current = sortOrder;
@@ -384,7 +383,7 @@ const Home2 = () => {
       {cartCount > 0 && (
         <button onClick={() => navigate('/cart')} style={{ position: 'fixed', bottom: 76, left: '50%', transform: 'translateX(-50%)', background: 'linear-gradient(135deg,#16a34a,#10b981)', border: 'none', borderRadius: 50, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: '12px 26px', boxShadow: '0 8px 32px rgba(22,163,74,0.35)', zIndex: 100 }}>
           <ShoppingCart size={17} color="#fff" />
-          <span style={{ color: '#fff', fontWeight: 700, fontSize: 13 }}>{cartCount} items · ₹{cartTotal.toFixed(0)}</span>
+          <span style={{ color: '#fff', fontWeight: 700, fontSize: 13 }}>{cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartTotal.toFixed(0)}</span>
           <ChevronRight size={15} color="rgba(255,255,255,0.85)" />
         </button>
       )}

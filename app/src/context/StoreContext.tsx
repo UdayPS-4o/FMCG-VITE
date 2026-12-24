@@ -54,6 +54,7 @@ interface StoreContextType {
     restoreCartItem: (item: CartItem, index: number) => void;
     clearCart: () => void;
     cartTotal: number;
+    /** Different products in the cart (not pieces). Every cart badge shows this. */
     cartCount: number;
     language: 'en' | 'hi';
     /** Explicit choice by the retailer (toggle / language popup); remembered app-wide. */
@@ -246,7 +247,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const clearCart = () => setCart([]);
 
     const cartTotal = cart.reduce((sum, item) => sum + item.netAmount, 0);
-    const cartCount = cart.reduce((sum, item) => sum + item.totalQty, 0);
+    const cartCount = cart.length;
 
     return (
         <StoreContext.Provider value={{

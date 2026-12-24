@@ -184,6 +184,7 @@ const CashBook: React.FC = () => {
     setLoading(true);
     try {
       const response = await axios.get(`${constants.baseURL}/api/reports/cash-book`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
         params: {
           fromDate,
           toDate,

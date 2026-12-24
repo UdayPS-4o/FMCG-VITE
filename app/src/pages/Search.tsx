@@ -4,6 +4,7 @@ import { fetchProducts } from '../lib/api';
 import ProductCard from '../components/ProductCard';
 import { useStore, type Product } from '../context/StoreContext';
 import { Search as SearchIcon, X, Loader2, ArrowLeft, Mic } from 'lucide-react';
+import LoadError from '../components/LoadError';
 import RotatingSearchHint from '../components/RotatingSearchHint';
 import { useBrandHints } from '../lib/brandHints';
 
@@ -12,6 +13,8 @@ const Search = () => {
     const [query, setQuery] = useState('');
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    const [attempt, setAttempt] = useState(0); // bumped by "Try again"
     const [, setIsFuzzy] = useState(false);
     const [expandedProducts, setExpandedProducts] = useState<Record<string, boolean>>({});
     const [isListening, setIsListening] = useState(false);
@@ -19,27 +22,32 @@ const Search = () => {
     const brandHints = useBrandHints();
 
     useEffect(() => {
+        setLoadError(false);
         if (!query.trim()) {
+            setLoading(false);
             setProducts([]);
             setIsFuzzy(false);
             return;
         }
 
+        let current = true; // false once the query has changed
+        setLoading(true);
         const delayDebounceFn = setTimeout(async () => {
-            setLoading(true);
             try {
                 const res = await fetchProducts(1, 50, query);
+                if (!current) return;
                 setProducts(res.data);
                 setIsFuzzy(!!res.isFuzzy);
             } catch (err) {
                 console.error(err);
+                if (current) { setProducts([]); setLoadError(true); }
             } finally {
-                setLoading(false);
+                if (current) setLoading(false);
             }
         }, 500);
 
-        return () => clearTimeout(delayDebounceFn);
-    }, [query]);
+        return () => { current = false; clearTimeout(delayDebounceFn); };
+    }, [query, attempt]);
 
     const handleExpand = (code: string) => {
         setExpandedProducts(prev => ({ ...prev, [code]: true }));
@@ -132,6 +140,8 @@ const Search = () => {
                     <div className="flex justify-center py-8 text-gray-400">
                         <Loader2 className="animate-spin text-emerald-500" size={24} />
                     </div>
+                ) : loadError ? (
+                    <LoadError en={language === 'en'} onRetry={() => setAttempt(n => n + 1)} />
                 ) : products.length > 0 ? (
                     <div className="grid grid-cols-2 gap-3 pb-20">
                         {products.map((product) => {

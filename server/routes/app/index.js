@@ -24,7 +24,7 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const { transliterate } = require('transliteration');
 
-const jwt = require('jsonwebtoken');
+const { staffFromToken, hasAnyAccess, bearerToken } = require('../../middleware/staffAuth');
 const { getDbfData, ensureDirectoryExistence } = require('../utilities');
 const appDb = require('../../db/app/appDb');
 const { readDbf, dbfPath } = require('../../utils/dbfTable');
@@ -33,7 +33,6 @@ const brandAuto = require('../../utils/brandAutoAssign');
 const BCRYPT_ROUNDS = 10;
 const TEMP_PASSWORD = '1234';
 const SESSION_DAYS = 30;
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
 
 /**
  * Admin middleware — validates the main CMS JWT token (sent by the admin dashboard).
@@ -42,29 +41,32 @@ const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
  */
 const ADMIN_PARTY_CODES = ['ADMIN', '8081121020'];
 
-const requireAdminJwtAuth = async (req, res, next) => {
-    const auth = req.headers['authorization'] || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+/**
+ * Allows dashboard staff who are Admin or have one of the given accesses, and
+ * app sessions of the admin party codes (mobile admin login).
+ */
+const requireAppAdmin = (...allowed) => async (req, res, next) => {
+    const token = bearerToken(req);
     if (!token) return res.status(401).json({ error: 'No token provided' });
 
-    // 1. Try CMS JWT first (admin dashboard)
     try {
-        jwt.verify(token, JWT_SECRET);
-        return next();
-    } catch (_) { /* not a JWT — fall through to app session check */ }
-
-    // 2. Accept app session tokens from admin party codes (mobile admin login)
-    try {
-        const session = await appDb.getSession(token);
-        if (session && ADMIN_PARTY_CODES.includes(session.party_code)) {
+        const user = await staffFromToken(token);
+        if (user) {
+            if (!hasAnyAccess(user, allowed)) return res.status(403).json({ error: 'Admin access required' });
+            req.user = user;
             return next();
         }
+
+        const session = await appDb.getSession(token);
+        if (session && ADMIN_PARTY_CODES.includes(session.party_code)) return next();
         return res.status(401).json({ error: 'Admin access required' });
     } catch (err) {
-        console.error('[requireAdminJwtAuth] session check failed:', err);
+        console.error('[requireAppAdmin] auth check failed:', err);
         return res.status(401).json({ error: 'Auth check failed' });
     }
 };
+
+const requireAdminJwtAuth = requireAppAdmin('App Orders', 'App Schemes', 'App Listings');
 
 // Initialise SQLite tables on startup
 appDb.initDb().then(() => {
@@ -1629,15 +1631,16 @@ router.patch('/orders/:id', requireAppAuth, async (req, res) => {
 });
 
 // ── Admin-facing Routes ───────────────────────────────────────────────────────
-// These require the main CMS JWT auth (middleware), not app session auth.
+// The global CMS middleware does not cover /api/app, so every /admin route here
+// must name its own guard (requireAppAdmin / requireAdminJwtAuth).
 // They are prefixed with /admin/ and called by the CMS frontend.
 
 /**
  * GET /api/app/admin/orders
- * Returns all app orders (admin only — protected by main CMS middleware above).
+ * Returns all app orders (admin only).
  * Query: status (optional filter: Pending|Approved|Rejected)
  */
-router.get('/admin/orders', async (req, res) => {
+router.get('/admin/orders', requireAdminJwtAuth, async (req, res) => {
     try {
         const orders = await readOrders();
         const { status } = req.query;
@@ -1687,7 +1690,7 @@ const notifyOrderStatus = (order, prevStatus) => {
  * PATCH /api/app/admin/orders/:id/status
  * Body: { status: 'Approved' | 'Rejected', note?: string }
  */
-router.patch('/admin/orders/:id/status', async (req, res) => {
+router.patch('/admin/orders/:id/status', requireAdminJwtAuth, async (req, res) => {
     const { id } = req.params;
     const { status, note } = req.body;
 
@@ -1744,7 +1747,7 @@ async function loadBilledAmounts() {
  * Body: { billNo: string, series: string }
  * Marks an app order as Invoiced and stores the bill reference.
  */
-router.patch('/admin/orders/:id/mark-invoiced', async (req, res) => {
+router.patch('/admin/orders/:id/mark-invoiced', requireAppAdmin('App Orders', 'Invoicing'), async (req, res) => {
     const { id } = req.params;
     const { billNo, series, invoiceAmount } = req.body;
 
@@ -1783,7 +1786,7 @@ router.patch('/admin/orders/:id/mark-invoiced', async (req, res) => {
  * GET /api/app/admin/stats
  * Returns count of pending/approved/rejected orders.
  */
-router.get('/admin/stats', async (req, res) => {
+router.get('/admin/stats', requireAdminJwtAuth, async (req, res) => {
     try {
         const orders = await readOrders();
         const stats = {
@@ -1956,7 +1959,7 @@ router.get('/admin/amazon-search', requireAdminJwtAuth, imageSearchHandler('amaz
  * PATCH /api/app/admin/users/:partyCode/reset-password
  * Resets a user's app password to 1234 and requires change on next login.
  */
-router.patch('/admin/users/:partyCode/reset-password', async (req, res) => {
+router.patch('/admin/users/:partyCode/reset-password', requireAppAdmin('Admin'), async (req, res) => {
     const { partyCode } = req.params;
     try {
         const dbUser = await appDb.getUserByPartyCode(partyCode);
@@ -2052,7 +2055,7 @@ router.get('/brands', async (req, res) => {
  * GET /api/app/admin/brands
  * Returns all brands with product counts from product_meta and base mappings.
  */
-router.get('/admin/brands', async (req, res) => {
+router.get('/admin/brands', requireAdminJwtAuth, async (req, res) => {
     try {
         const [baseBrands, customBrands, productsBase, productMeta] = await Promise.all([
             appDb.getAllBrands(),
@@ -2134,7 +2137,7 @@ router.get('/admin/brands', async (req, res) => {
  * POST /api/app/admin/brands
  * Upsert a brand into brands_custom (by brand_code).
  */
-router.post('/admin/brands', async (req, res) => {
+router.post('/admin/brands', requireAdminJwtAuth, async (req, res) => {
     try {
         const { brand_code, brand_name, image_url } = req.body;
         if (!brand_code || !brand_name) return res.status(400).json({ error: 'brand_code and brand_name required' });
@@ -2177,7 +2180,7 @@ router.get('/schemes/active', async (req, res) => {
 /**
  * GET /api/app/admin/schemes
  */
-router.get('/admin/schemes', async (req, res) => {
+router.get('/admin/schemes', requireAdminJwtAuth, async (req, res) => {
     try {
         const schemes = await appDb.getAllSchemes();
         res.json(schemes);
@@ -2190,7 +2193,7 @@ router.get('/admin/schemes', async (req, res) => {
 /**
  * POST /api/app/admin/schemes
  */
-router.post('/admin/schemes', async (req, res) => {
+router.post('/admin/schemes', requireAdminJwtAuth, async (req, res) => {
     try {
         const result = await appDb.createScheme(req.body);
         res.json({ success: true, id: result.id });
@@ -2203,7 +2206,7 @@ router.post('/admin/schemes', async (req, res) => {
 /**
  * PUT /api/app/admin/schemes/:id
  */
-router.put('/admin/schemes/:id', async (req, res) => {
+router.put('/admin/schemes/:id', requireAdminJwtAuth, async (req, res) => {
     try {
         const success = await appDb.updateScheme(req.params.id, req.body);
         if (!success) return res.status(404).json({ error: 'Scheme not found' });
@@ -2217,7 +2220,7 @@ router.put('/admin/schemes/:id', async (req, res) => {
 /**
  * DELETE /api/app/admin/schemes/:id
  */
-router.delete('/admin/schemes/:id', async (req, res) => {
+router.delete('/admin/schemes/:id', requireAdminJwtAuth, async (req, res) => {
     try {
         const success = await appDb.deleteScheme(req.params.id);
         if (!success) return res.status(404).json({ error: 'Scheme not found' });
@@ -2299,7 +2302,7 @@ router.get('/product-images', async (req, res) => {
 /**
  * GET /api/app/admin/products
  */
-router.get('/admin/products', async (req, res) => {
+router.get('/admin/products', requireAdminJwtAuth, async (req, res) => {
     try {
         let jsonData;
         try {
@@ -2378,7 +2381,7 @@ router.get('/admin/products', async (req, res) => {
 /**
  * PUT /api/app/admin/products/:code/meta
  */
-router.put('/admin/products/:code/meta', async (req, res) => {
+router.put('/admin/products/:code/meta', requireAdminJwtAuth, async (req, res) => {
     try {
         const product_code = req.params.code;
         await appDb.upsertProductMeta(product_code, req.body);
@@ -2469,7 +2472,7 @@ router.post('/admin/brand-auto/:code/reject', requireAdminJwtAuth, async (req, r
 /**
  * GET /api/app/admin/brands_custom
  */
-router.get('/admin/brands_custom', async (req, res) => {
+router.get('/admin/brands_custom', requireAdminJwtAuth, async (req, res) => {
     try {
         const brands = await appDb.getAllCustomBrands();
         res.json(brands);
@@ -2482,7 +2485,7 @@ router.get('/admin/brands_custom', async (req, res) => {
 /**
  * POST /api/app/admin/brands_custom
  */
-router.post('/admin/brands_custom', async (req, res) => {
+router.post('/admin/brands_custom', requireAdminJwtAuth, async (req, res) => {
     try {
         const result = await appDb.createCustomBrand(req.body);
         res.json({ success: true, id: result.id });
@@ -2495,7 +2498,7 @@ router.post('/admin/brands_custom', async (req, res) => {
 /**
  * PUT /api/app/admin/brands_custom/:id
  */
-router.put('/admin/brands_custom/:id', async (req, res) => {
+router.put('/admin/brands_custom/:id', requireAdminJwtAuth, async (req, res) => {
     try {
         const success = await appDb.updateCustomBrand(req.params.id, req.body);
         if (!success) return res.status(404).json({ error: 'Brand not found' });
@@ -2509,7 +2512,7 @@ router.put('/admin/brands_custom/:id', async (req, res) => {
 /**
  * DELETE /api/app/admin/brands_custom/:id
  */
-router.delete('/admin/brands_custom/:id', async (req, res) => {
+router.delete('/admin/brands_custom/:id', requireAdminJwtAuth, async (req, res) => {
     try {
         const success = await appDb.deleteCustomBrand(req.params.id);
         if (!success) return res.status(404).json({ error: 'Brand not found' });

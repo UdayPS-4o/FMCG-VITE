@@ -15,11 +15,10 @@ const isPathActive = (pathname: string, to: string) =>
 const BEAM_CLIP = 'polygon(32% 0, 68% 0, 100% 100%, 0 100%)';
 
 const BottomNav = () => {
-    const { cart, language } = useStore();
+    const { cartCount, language } = useStore();
     const { pathname } = useLocation();
     // During a festival the bar takes the retailer's chosen festive colour set
     const { variant: festive } = useFestivalTheme();
-    const cartItemCount = cart.length; // distinct products
     const cartIconControls = useAnimationControls();
 
     // Cart wobble when a flying product lands (see lib/cartFx)
@@ -36,7 +35,7 @@ const BottomNav = () => {
     const navItems = [
         { to: '/', icon: Home, label: language === 'en' ? 'Home' : 'होम' },
         { to: '/search', icon: Search, label: language === 'en' ? 'Search' : 'खोजें' },
-        { to: '/cart', icon: ShoppingCart, label: language === 'en' ? 'Cart' : 'कार्ट', badge: cartItemCount },
+        { to: '/cart', icon: ShoppingCart, label: language === 'en' ? 'Cart' : 'कार्ट', badge: cartCount },
         { to: '/orders', icon: FileText, label: language === 'en' ? 'Orders' : 'ऑर्डर्स' },
         { to: '/profile', icon: User, label: language === 'en' ? 'Profile' : 'प्रोफ़ाइल' },
     ];

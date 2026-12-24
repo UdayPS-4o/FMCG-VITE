@@ -5,6 +5,7 @@ import { Package, Calendar, ChevronDown, FileText } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { OrderMiniProgress } from '../components/OrderTracker';
 import PullToRefresh from '../components/PullToRefresh';
+import LoadError from '../components/LoadError';
 import { ORDER_REFRESH_EVENT } from '../lib/orderEvents';
 
 interface OrderItem {
@@ -44,21 +45,18 @@ const Orders = () => {
     const [orders, setOrders] = useState<Order[]>([]);
     const [invoices, setInvoices] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
 
     const fetchData = async (silent = false) => {
         if (!silent) setLoading(true);
-        try {
-            const [ordersData, invoicesData] = await Promise.all([
-                getOrders().catch(() => []),
-                getPastInvoices().catch(() => [])
-            ]);
-            setOrders(ordersData);
-            setInvoices(invoicesData);
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setLoading(false);
-        }
+        // A failed half keeps what is already on screen
+        const [ordersRes, invoicesRes] = await Promise.allSettled([getOrders(), getPastInvoices()]);
+        if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value);
+        if (invoicesRes.status === 'fulfilled') setInvoices(invoicesRes.value);
+        const ok = ordersRes.status === 'fulfilled' && invoicesRes.status === 'fulfilled';
+        setLoadError(!ok);
+        setLoading(false);
+        return ok;
     };
 
     useEffect(() => {
@@ -90,6 +88,9 @@ const Orders = () => {
             <PullToRefresh language={language} onRefresh={() => fetchData(true)} />
 
             <div className="p-4 space-y-3 pb-24 flex-1">
+                {loadError && !loading && (
+                    <LoadError en={language === 'en'} compact={combinedList.length > 0} onRetry={() => fetchData()} />
+                )}
                 {loading ? (
                     Array.from({ length: 4 }).map((_, i) => (
                         <div key={i} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center gap-3 animate-pulse">
@@ -101,7 +102,7 @@ const Orders = () => {
                             <div className="w-16 h-6 bg-gray-200 rounded-full shrink-0" />
                         </div>
                     ))
-                ) : combinedList.length === 0 ? (
+                ) : combinedList.length === 0 ? !loadError && (
                     <div className="text-center text-gray-400 py-16">
                         <Package size={48} className="mx-auto mb-3 opacity-30" />
                         <p className="font-medium">{language === 'en' ? 'No orders or bills yet' : 'अभी तक कोई ऑर्डर या बिल नहीं'}</p>

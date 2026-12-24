@@ -4,11 +4,12 @@ import { motion } from 'framer-motion';
 const TRIGGER = 80;   // px pulled before release refreshes
 const MAX = 110;
 
-type Phase = 'idle' | 'pulling' | 'ready' | 'refreshing' | 'done';
+type Phase = 'idle' | 'pulling' | 'ready' | 'refreshing' | 'done' | 'failed';
 
 /**
  * Pull down at the top of the page to refresh. The header shows a road; on release
  * the Ekta Enterprises van drives across while onRefresh() runs. Touch only (phones).
+ * onRefresh() resolving to false means the refresh failed.
  */
 const PullToRefresh = ({ onRefresh, language, children }: {
     onRefresh: () => Promise<unknown>;
@@ -45,8 +46,8 @@ const PullToRefresh = ({ onRefresh, language, children }: {
             setPullBoth(96);
             setPhase('refreshing');
             const minVan = new Promise(r => setTimeout(r, 1600)); // let the van finish its trip
-            await Promise.allSettled([refreshRef.current(), minVan]);
-            setPhase('done');
+            const [result] = await Promise.allSettled([refreshRef.current(), minVan]);
+            setPhase(result.status === 'rejected' || result.value === false ? 'failed' : 'done');
             setTimeout(() => { setPullBoth(0); setPhase('idle'); busy.current = false; }, 650);
         };
         window.addEventListener('touchstart', onStart, { passive: true });
@@ -67,6 +68,7 @@ const PullToRefresh = ({ onRefresh, language, children }: {
         ready: en ? 'Release to refresh' : 'छोड़ें',
         refreshing: en ? 'Refreshing…' : 'रीफ़्रेश हो रहा है…',
         done: en ? '✓ Updated just now' : '✓ अपडेट हो गया',
+        failed: en ? "Couldn't refresh" : 'रीफ़्रेश नहीं हो सका',
     }[phase];
     const driving = phase === 'refreshing';
 
@@ -87,7 +89,7 @@ const PullToRefresh = ({ onRefresh, language, children }: {
                     viewBox="0 0 134 64" width="70" height="34"
                     className="absolute bottom-[14px]"
                     initial={false}
-                    animate={{ left: driving || phase === 'done' ? '110%' : `${Math.min(1, pull / TRIGGER) * 12 - 20}%` }}
+                    animate={{ left: driving || phase === 'done' || phase === 'failed' ? '110%' : `${Math.min(1, pull / TRIGGER) * 12 - 20}%` }}
                     transition={driving ? { duration: 1.5, ease: [0.5, 0, 0.4, 1] } : { duration: 0 }}
                 >
                     <rect x="0" y="6" width="92" height="44" rx="5" fill="#4f46e5" />

@@ -15,6 +15,7 @@ import { AdminImageModal } from '../components/AdminImageModal';
 import SchemeProgress from '../components/SchemeProgress';
 import FadeImg from '../components/FadeImg';
 import PullToRefresh from '../components/PullToRefresh';
+import LoadError from '../components/LoadError';
 import { notifyCartChange, inSlab, slabRange, schemeDiscountFor } from '../lib/cartFx';
 import { FestiveThemeButton } from '../components/FestiveBackdrop';
 import RotatingSearchHint from '../components/RotatingSearchHint';
@@ -214,26 +215,21 @@ const Home = () => {
   const [totalProducts, setTotalProducts] = useState(0);
   const [showSort, setShowSort] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Which request failed: the list itself, or the next page while scrolling
+  const [loadError, setLoadError] = useState<'list' | 'more' | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [sortOrder, setSortOrder] = useState('');
-  const { cart, cartTotal, language, user } = useStore();
+  const { cart, cartCount, cartTotal, language, user } = useStore();
   const { variant: festive } = useFestivalTheme();
   // Text that sits straight on the page background turns light on festive colours
   const onBg = festive ? { strong: '#ffffff', soft: 'rgba(255,255,255,0.75)', faint: 'rgba(255,255,255,0.55)' } : { strong: '#111', soft: '#374151', faint: '#9ca3af' };
   const navigate = useNavigate();
   const loadingRef = useRef(false);
   const observer = useRef<IntersectionObserver | null>(null);
-  const currentSortRef = useRef(sortOrder);
-  const currentBrandRef = useRef(activeBrand);
+  const requestRef = useRef(0); // latest load; replies to older ones are ignored
   const totalB = cart.reduce((s, i) => s + (i.qtyBoxes || 0), 0);
   const totalP = cart.reduce((s, i) => s + (i.qtyPcs || 0), 0);
-  const cartCount = cart.reduce((s, i) => s + i.totalQty, 0);
-
-  useEffect(() => {
-    currentSortRef.current = sortOrder;
-    currentBrandRef.current = activeBrand;
-  }, [sortOrder, activeBrand]);
 
   // Brands: stale-while-revalidate (5 min TTL, always show cached, refresh in background)
   useEffect(() => {
@@ -250,21 +246,27 @@ const Home = () => {
 
   const TTL_PRODUCTS = 5 * 60 * 1000;
 
+  // Resolves to false when the load failed
   const load = useCallback(async (reset = false, force = false) => {
     if (loadingRef.current && !reset) return;
     if (!reset && !hasMore) return;
+    const request = ++requestRef.current;
+    loadingRef.current = true;
+    setLoadError(null);
     const pg = reset ? 1 : page;
     const cacheKey = `products_p${pg}_b${activeBrand}_s${sortOrder}_u${!sortOrder ? (user?.partyCode || 'guest') : 'all'}`;
 
     // On page-1 reset: try stale cache first for instant display
     if (reset && pg === 1 && !force) {
       const cached = await getStale<{ data: Product[]; total: number }>(cacheKey);
+      if (request !== requestRef.current) return;
       if (cached) {
         setProducts(cached.data.data);
         setTotalProducts(cached.data.total ?? 0);
         if (!cached.isStale) {
           // Cache still fresh — no need to refetch
           loadingRef.current = false;
+          setLoading(false);
           setPage(2);
           setHasMore(cached.data.data.length === 20);
           return;
@@ -273,12 +275,10 @@ const Home = () => {
       }
     }
 
-    loadingRef.current = true; setLoading(true);
+    setLoading(true);
     try {
-      const currentSort = sortOrder;
-      const currentBrand = activeBrand;
       const res = await fetchProducts(pg, 20, '', activeBrand, sortOrder);
-      if (currentSort !== currentSortRef.current || currentBrand !== currentBrandRef.current) return;
+      if (request !== requestRef.current) return;
 
       if (res.total !== undefined) setTotalProducts(res.total);
 
@@ -290,7 +290,13 @@ const Home = () => {
         // Cache page-1 results
         if (pg === 1) setCache(cacheKey, { data: res.data, total: res.total ?? 0 }, TTL_PRODUCTS);
       }
-    } catch { /**/ } finally { loadingRef.current = false; setLoading(false); }
+    } catch {
+      if (request !== requestRef.current) return;
+      setLoadError(reset ? 'list' : 'more');
+      return false;
+    } finally {
+      if (request === requestRef.current) { loadingRef.current = false; setLoading(false); }
+    }
   }, [page, hasMore, activeBrand, sortOrder, TTL_PRODUCTS]);
 
   useEffect(() => { setProducts([]); setPage(1); setHasMore(true); setLoading(true); load(true); }, [activeBrand, sortOrder]); // eslint-disable-line
@@ -298,9 +304,10 @@ const Home = () => {
   const lastRef = useCallback((node: HTMLDivElement | null) => {
     if (loading) return;
     observer.current?.disconnect();
+    if (loadError) return; // wait for "Try again" instead of retrying in a loop
     observer.current = new IntersectionObserver(e => { if (e[0].isIntersecting && hasMore) load(false); });
     if (node) observer.current.observe(node);
-  }, [loading, hasMore, load]);
+  }, [loading, loadError, hasMore, load]);
 
   const toggleExpand = useCallback((code: string, expand: boolean) => {
     setExpandedCodes(prev => expand ? [...prev, code] : prev.filter(c => c !== code));
@@ -408,6 +415,9 @@ const Home = () => {
             </span>
           </button>
         </div>
+        {loadError === 'list' && !loading && (
+          <LoadError en={language === 'en'} compact={products.length > 0} onRetry={() => load(true, true)} />
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           {displayProducts.map((p, i) => {
             const originalIndex = products.findIndex(op => op.CODE === p.CODE);
@@ -432,7 +442,7 @@ const Home = () => {
             );
           })}
           {loading && Array.from({ length: 4 }).map((_, i) => <MarketCardSkeleton key={i} />)}
-          {!loading && displayProducts.length === 0 && (
+          {!loading && !loadError && displayProducts.length === 0 && (
             <div style={{ gridColumn: 'span 2', padding: '48px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <Package size={40} color={festive ? onBg.faint : '#d1d5db'} />
               <p style={{ fontSize: 14, color: onBg.faint, fontWeight: 600, margin: 0 }}>
@@ -441,6 +451,7 @@ const Home = () => {
             </div>
           )}
         </div>
+        {loadError === 'more' && !loading && <LoadError en={language === 'en'} compact onRetry={() => load(false)} />}
       </div>
 
       {/* Pill Cart */}

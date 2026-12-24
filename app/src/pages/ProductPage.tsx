@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { fetchProducts, getImageUrl, identifyByPhone } from '../lib/api';
 import { useStore, type Product } from '../context/StoreContext';
+import LoadError from '../components/LoadError';
 import { slabRange } from '../lib/cartFx';
 import BottomNav from '../components/BottomNav';
 import { track, isLandingProduct } from '../lib/track';
@@ -94,6 +95,8 @@ const ProductPage = () => {
     const [product, setProduct] = useState<Product | null>(null);
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    const [attempt, setAttempt] = useState(0); // bumped by "Try again"
     const [qty, setQty] = useState(1);        // pieces (UNIT_1)
     const [boxQty, setBoxQty] = useState(0);  // cases (UNIT_2)
     const qtySynced = useRef(false);
@@ -201,6 +204,7 @@ const ProductPage = () => {
         if (!code) return;
         const load = async () => {
             setLoading(true);
+            setLoadError(false);
             try {
                 const res = await fetchProducts(1, 1, '', '', '', code.toUpperCase());
                 if (res.data && res.data.length > 0) {
@@ -211,13 +215,13 @@ const ProductPage = () => {
                     setNotFound(true);
                 }
             } catch {
-                setNotFound(true);
+                setLoadError(true);
             } finally {
                 setLoading(false);
             }
         };
         load();
-    }, [code]);
+    }, [code, attempt]);
 
     const cartItem = product ? cart.find(i => i.product.CODE === product.CODE) : null;
 
@@ -266,6 +270,14 @@ const ProductPage = () => {
                         {waIdentifying ? t.identifying : t.loading}
                     </span>
                 </div>
+            </div>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <div className="min-h-screen bg-[#f8f9fa] flex flex-col items-center justify-center">
+                <LoadError en={lang === 'en'} onRetry={() => setAttempt(n => n + 1)} />
             </div>
         );
     }

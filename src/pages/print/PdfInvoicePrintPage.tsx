@@ -30,7 +30,9 @@ const PdfInvoicePrintPage: React.FC = () => {
             }
 
             try {
-                const response = await fetch(`${constants.baseURL}/api/internal/invoice-data/${invoiceId}`);
+                const response = await fetch(`${constants.baseURL}/api/internal/invoice-data/${invoiceId}`, {
+                    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+                });
                 if (!response.ok) {
                     const errorData = await response.json();
                     throw new Error(errorData.message || 'Failed to fetch invoice data');

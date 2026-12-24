@@ -110,6 +110,13 @@ type Filter = 'all' | 'receipts' | 'payments' | 'cash' | 'unmatched' | 'ignored'
 
 const API = `${constants.baseURL}/api/reports/pnb-statement`;
 
+// Sends the current login token with every request
+const http = axios.create();
+http.interceptors.request.use((config) => {
+  config.headers.Authorization = `Bearer ${localStorage.getItem('token')}`;
+  return config;
+});
+
 const inr = (n: number) =>
   '₹' + (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -310,7 +317,7 @@ const PNBStatement: React.FC = () => {
     setLoading(true);
     setLoadError('');
     try {
-      const { data } = await axios.get(`${API}/pending`);
+      const { data } = await http.get(`${API}/pending`);
       const txns: PendingTransaction[] = data.pendingTransactions;
       setTransactions(txns);
       setPartyOptions(data.parties);
@@ -337,7 +344,7 @@ const PNBStatement: React.FC = () => {
     stopJobPolling();
     jobTimer.current = window.setInterval(async () => {
       try {
-        const { data } = await axios.get<DownloadJob>(`${API}/download/status`);
+        const { data } = await http.get<DownloadJob>(`${API}/download/status`);
         setJob(data);
         if (data.status === 'done') {
           stopJobPolling();
@@ -355,7 +362,7 @@ const PNBStatement: React.FC = () => {
 
   const handleDownload = async (fromDate?: string) => {
     try {
-      const { data } = await axios.post(`${API}/download`, fromDate ? { fromDate } : {});
+      const { data } = await http.post(`${API}/download`, fromDate ? { fromDate } : {});
       setJob(data.job);
       logActivity({ page: 'PNB Reconciliation', action: 'Downloaded Statement', duration: 0 });
       pollJob();
@@ -374,7 +381,7 @@ const PNBStatement: React.FC = () => {
     if (!user) return;
     fetchPending();
     // resume showing progress if a download is already running
-    axios.get<DownloadJob>(`${API}/download/status`).then(({ data }) => {
+    http.get<DownloadJob>(`${API}/download/status`).then(({ data }) => {
       if (data.status === 'running') {
         setJob(data);
         pollJob();
@@ -412,7 +419,7 @@ const PNBStatement: React.FC = () => {
   const setIgnored = async (txnNos: string[], ignore: boolean) => {
     if (!txnNos.length) return;
     try {
-      const { data } = await axios.post(`${API}/ignore`, { txnNos, ignore });
+      const { data } = await http.post(`${API}/ignore`, { txnNos, ignore });
       setTransactions(prev => prev.map(t => (txnNos.includes(t.txnNo) ? { ...t, ignored: ignore } : t)));
       setSelected(prev => {
         const next = new Set(prev);
@@ -433,7 +440,7 @@ const PNBStatement: React.FC = () => {
     const started = Date.now();
     const tick = async () => {
       try {
-        const { data } = await axios.get<NotifyState>(`${API}/notify-status`, { params: { txnNos: txnNos.join(',') } });
+        const { data } = await http.get<NotifyState>(`${API}/notify-status`, { params: { txnNos: txnNos.join(',') } });
         setNotify(data);
         const done = txnNos.every(t => {
           const s = data[t];
@@ -464,7 +471,7 @@ const PNBStatement: React.FC = () => {
 
     setSaving(true);
     try {
-      const { data } = await axios.post(`${API}/save`, {
+      const { data } = await http.post(`${API}/save`, {
         transactions: toSave.map(({ txnNo, date, narration, drAmount, crAmount, partyCode }) =>
           ({ txnNo, date, narration, drAmount, crAmount, partyCode })),
       });
