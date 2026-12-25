@@ -62,18 +62,19 @@ function flowGet(pathAndQuery, timeout = 8000) {
 }
 
 /** Ask flow-api for the party's bill list (same call the flow makes). */
-async function fetchBills(phone10) {
-    const r = await flowGet(`/flow/bills?phone=${phone10}`);
+async function fetchBills(phone10, all = false) {
+    const r = await flowGet(`/flow/bills?phone=${phone10}${all ? '&all=1' : ''}`);
     if (!r) return null;
     return r.status === 200 && r.json.bills && r.json.bills.length ? r.json.bills : [];
 }
 
 // ── Stock ──
-// Only "stock?<CO>" (e.g. "Stock? Kk", "stock?KK", "stock kk") does anything:
+// Only "stock?<CO>" (e.g. "Stock? Kk", "stock?KK", "stock kk") or "<CO> stock" does anything:
 // flow-api checks the sender's number in output/company/<CO>.txt (or MAIN.txt)
 // and sends that company's stock PDF, or a "not authorized" text.
 // "stock" alone gets no reply, and no company list is shown to anyone.
 const STOCK_WITH_CO_RE = /^\s*stock[\s?!.,:-]*([a-z0-9]{1,4})\s*$/i;
+const CO_THEN_STOCK_RE = /^\s*([a-z0-9]{1,4})[\s?!.,:-]+stock[\s?!.]*$/i;
 const COMPANY_DIR = path.join(__dirname, '..', '..', 'output', 'company');
 const isCompany = (co) => co.toUpperCase() !== 'MAIN' && fs.existsSync(path.join(COMPANY_DIR, co.toUpperCase() + '.txt'));
 
@@ -90,7 +91,38 @@ const TAP_FALLBACK = {
     'Ledger FY 25-26': { expect: '/ledger', send: '/flow/ledger?fy=last&deliver=1' },
     'Bill': { expect: '/bills', send: '/flow/bills?deliver=1' },
 };
-const BILL_NO_RE = /^\s*([a-z])\s*-?\s*0*(\d{1,6})\s*$/i; // "A-8645", "a 8645", "A8645"
+// "A-8645", "a 8645", "A8645", "Bill ? A7527", "bill no A-7527"
+const BILL_NO_RE = /^\s*(?:bill[\s?!.,:#-]*(?:(?:no|number)\b[\s?!.,:#-]*)?)?([a-z])\s*-?\s*0*(\d{1,6})[\s?.!]*$/i;
+
+// ── Typed requests that are not cxbot keywords ──
+// "Ledger FY 26-27", "ledger ?", "Ledge", "Balnace?" … cxbot matches keywords
+// exactly, so these got no reply. The WHOLE message must be the request; any
+// unknown word ("ledger check karo", "balance paid") leaves it to the staff.
+const FILLER = new Set(['fy', 'pdf', 'please', 'pls', 'plz', 'sir']);
+const YEAR = { '26-27': 'this', '2026-27': 'this', '2026-2027': 'this', '25-26': 'last', '2025-26': 'last', '2025-2026': 'last' };
+
+/** True if a and b differ by at most one typo (insert, delete, replace, swap). */
+function oneTypo(a, b) {
+    if (a === b) return true;
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    const x = a.slice(i), y = b.slice(i);
+    return x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1)
+        || (x.length > 1 && x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+
+/** Typed text → the menu button it stands for (a TAP_FALLBACK key), or null. */
+function typedRequest(text) {
+    const words = text.toLowerCase().replace(/(\d)\s*[-/–]\s*(\d)/g, '$1-$2').split(/[\s?!.,:]+/).filter(Boolean);
+    const first = words.shift();
+    if (!first) return null;
+    const rest = words.filter((w) => !FILLER.has(w));
+    if (oneTypo(first, 'balance')) return rest.length ? null : 'Balance';
+    if (!oneTypo(first, 'ledger')) return null;
+    if (!rest.length) return 'Ledger FY 26-27';
+    if (rest.length > 1 || !YEAR[rest[0]]) return null;
+    return YEAR[rest[0]] === 'last' ? 'Ledger FY 25-26' : 'Ledger FY 26-27';
+}
 
 /** Wait, then: true if cxbot called `expectPath` for this phone since `since`. */
 async function cxbotHandled(phone10, expectPath, since) {
@@ -138,7 +170,9 @@ async function onInbound(p, logWebhookEvent) {
     };
 
     let evt = null;
-    const stockCo = msg.kind === 'text' && msg.value.match(STOCK_WITH_CO_RE);
+    const stockCo = msg.kind === 'text' && (msg.value.match(STOCK_WITH_CO_RE) || msg.value.match(CO_THEN_STOCK_RE));
+    // The menu button this message stands for: a real tap, or the same request typed out.
+    const request = msg.kind === 'tap' ? msg.value : typedRequest(msg.value);
     if (stockCo && isCompany(stockCo[1])) {
         // Not a flow keyword: send the PDF ourselves. flow-api logs the real
         // message ([WA_OUTGOING]) so nothing is mirrored here.
@@ -150,11 +184,11 @@ async function onInbound(p, logWebhookEvent) {
         evt = { type: 'interactive', interactiveType: 'button', body: MAIN_MENU.body, interactiveBody: MAIN_MENU.body, interactiveButtons: MAIN_MENU.buttons };
     } else if (msg.kind === 'tap' && msg.value === 'Ledger & Bill') {
         evt = { type: 'interactive', interactiveType: 'button', body: SUB_MENU.body, interactiveBody: SUB_MENU.body, interactiveButtons: SUB_MENU.buttons };
-    } else if (msg.kind === 'tap' && TAP_FALLBACK[msg.value]) {
-        const fb = TAP_FALLBACK[msg.value];
+    } else if (TAP_FALLBACK[request]) {
+        const fb = TAP_FALLBACK[request];
         const since = Date.now() - 5000; // cxbot may call flow-api before this webhook reaches us
         if (await cxbotHandled(phone10, fb.expect, since)) {
-            if (msg.value !== 'Bill') return; // flow-api logged the real reply
+            if (request !== 'Bill') return; // flow-api logged the real reply
             // Mirror cxbot's bill list (cxbot sends it itself and never reports it).
             const bills = await fetchBills(phone10);
             evt = bills && bills.length
@@ -162,7 +196,7 @@ async function onInbound(p, logWebhookEvent) {
                 : { type: 'text', body: BILL_QUESTION };
         } else {
             const r = await flowGet(`${fb.send}&phone=${phone10}`, 90000);
-            console.log(`[FLOW MIRROR] ${phone10} tap "${msg.value}" dropped by cxbot → sent by server: ${r ? r.status : 'no response'}`);
+            console.log(`[FLOW MIRROR] ${phone10} ${msg.kind} "${msg.value}" not answered by cxbot → ${request} sent by server: ${r ? r.status : 'no response'}`);
             return; // flow-api logs what it sent
         }
     } else if (msg.kind === 'text' && BILL_NO_RE.test(msg.value)) {
@@ -170,9 +204,10 @@ async function onInbound(p, logWebhookEvent) {
         // or by our bill-list fallback above. Only the customer's own bills.
         const m = msg.value.match(BILL_NO_RE);
         const billNo = `${m[1].toUpperCase()}-${m[2]}`;
-        const bills = await fetchBills(phone10);
+        const since = Date.now() - 5000;
+        const bills = await fetchBills(phone10, true);
         if (!bills || !bills.some((b) => b.id === billNo)) return;
-        if (await cxbotHandled(phone10, '/bill', Date.now() - 5000)) return;
+        if (await cxbotHandled(phone10, '/bill', since)) return;
         const r = await flowGet(`/flow/bill?phone=${phone10}&bill=${encodeURIComponent(billNo)}&deliver=1`, 90000);
         console.log(`[FLOW MIRROR] ${phone10} bill "${msg.value}" not handled by cxbot → sent by server: ${r ? r.status : 'no response'}`);
         return;
