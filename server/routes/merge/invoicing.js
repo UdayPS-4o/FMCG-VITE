@@ -7,6 +7,7 @@ const axios = require('axios'); // Added for API calls
 const { DbfORM } = require('../../dbf-orm');
 const { runAppendJob, vrPlaceholders } = require('../../lib/vfpSync');
 const { getPartyByCode } = require('../utilities');
+const { removeApprovedInvoices, matchesBill } = require('../../lib/approvedInvoices');
 
 // --- WhatsApp Rate Limiter ---
 // Delay between messages to avoid spam detection (milliseconds).
@@ -544,7 +545,14 @@ router.post('/sync', async (req, res) => {
 
     // 4. Load existing BILL keys (SERIES+BILL)
     console.log('Loading existing BILL keys...');
-    const existingBillKeys = await loadSetInChunks(billDbf, (rec) => `${rec.SERIES}-${rec.BILL}`, new Set(), 'existing bill keys');
+    const existingBills = new Map(); // key -> BILL rows, to tell a bill synced earlier from a number clash
+    const existingBillKeys = await loadSetInChunks(billDbf, (rec) => {
+      const key = `${rec.SERIES}-${rec.BILL}`;
+      const row = { C_CODE: rec.C_CODE, DATE: rec.DATE, N_B_AMT: rec.N_B_AMT };
+      if (existingBills.has(key)) existingBills.get(key).push(row);
+      else existingBills.set(key, [row]);
+      return key;
+    }, new Set(), 'existing bill keys');
     console.log(`Found ${existingBillKeys.size} existing bill keys.`);
 
 
@@ -554,13 +562,21 @@ router.post('/sync', async (req, res) => {
     const cashRecordsToInsert = [];
     const skippedInvoices = [];
     const processedInvoices = [];
+    const syncedInvoices = [];        // written to the DBF by this request
+    const alreadySyncedInvoices = []; // in the DBF from an earlier sync, same party/date/amount
+    const conflicts = [];             // bill number taken by a different bill
     const messageJobs = []; // sent after the DBF append succeeds
 
     for (const invoice of invoicesData) {
       const billKey = `${invoice.series}-${invoice.billNo}`;
       if (existingBillKeys.has(billKey)) {
-        console.log(`Skipping duplicate bill: ${billKey}`);
-        skippedInvoices.push({ key: billKey, reason: 'Duplicate' });
+        const netAmount = Math.round((invoice.items || []).reduce((sum, item, i) =>
+          sum + mapToBillDtlDbfFormat(null, invoice, item, i + 1, pmplMap[item.item] || null, null).net10, 0));
+        const alreadySynced = (existingBills.get(billKey) || []).some((bill) => matchesBill(bill, invoice, netAmount));
+        console.log(`Skipping duplicate bill: ${billKey} (${alreadySynced ? 'already synced' : 'number used by a different bill'})`);
+        skippedInvoices.push({ key: billKey, reason: alreadySynced ? 'Already synced' : 'Duplicate' });
+        if (alreadySynced) alreadySyncedInvoices.push(invoice);
+        else conflicts.push(billKey);
         continue;
       }
 
@@ -886,6 +902,7 @@ router.post('/sync', async (req, res) => {
       messageJobs.push({ invoice, billKey, customerData, netAmountRounded });
 
       processedInvoices.push(billKey);
+      syncedInvoices.push(invoice);
       existingBillKeys.add(billKey); // Add to set to prevent duplicates within the same batch
     }
 
@@ -915,18 +932,34 @@ router.post('/sync', async (req, res) => {
       }
     }
 
-    // 7. WhatsApp/SMS for the bills now in the DBF
+    // 7. Clear bills that are in the DBF from the approved list. Done here, before the slow
+    //    message sending, so a dropped browser connection cannot leave them behind.
+    let approvedListUpdated = true;
+    try {
+      const done = [...syncedInvoices, ...alreadySyncedInvoices];
+      const removed = done.length > 0 ? await removeApprovedInvoices(done) : 0;
+      console.log(`[Invoicing Sync] Removed ${removed} synced bill(s) from the approved list`);
+    } catch (cleanupError) {
+      // The bills are saved; the next sync recognises them as already synced and clears them.
+      approvedListUpdated = false;
+      console.error('[Invoicing Sync] Could not update the approved list:', cleanupError);
+    }
+
+    // 8. WhatsApp/SMS for the bills now in the DBF
     const stats = { messagesAttempted: 0, messagesSent: 0, messagesSkippedPdfNotFound: 0, messagesSkippedNoMobile: 0 };
     for (const job of messageJobs) {
       await sendInvoiceMessage(job, stats);
     }
 
-    // 8. Return response
+    // 9. Return response
     return res.json({
       success: true,
       message: `Sync completed. Processed: ${processedInvoices.length}, Skipped: ${skippedInvoices.length}`,
       processed: processedInvoices,
       skipped: skippedInvoices,
+      alreadySynced: alreadySyncedInvoices.map((inv) => `${inv.series}-${inv.billNo}`),
+      conflicts,
+      approvedListUpdated,
       ...stats
     });
 

@@ -134,11 +134,13 @@ const InvoicingApproved: React.FC = () => {
       const data = await response.json();
 
       if (data.success) {
-        updateSyncHistory(selectedRecords);
-        let syncMessage = `Successfully synced ${data.processed.length} invoices.`;
+        const processed: string[] = data.processed || [];
+        const alreadySynced: string[] = data.alreadySynced || [];
+        const conflicts: string[] = data.conflicts || [];
+        let syncMessage = `Successfully synced ${processed.length} invoices.`;
         if (data.messagesAttempted > 0) {
           syncMessage += ` ${data.messagesSent} of ${data.messagesAttempted} PDF messages sent.`;
-        } else if (data.processed.length > 0) {
+        } else {
           syncMessage += ` No PDF messages attempted.`;
         }
         if (data.messagesSkippedPdfNotFound > 0) {
@@ -147,42 +149,32 @@ const InvoicingApproved: React.FC = () => {
         if (data.messagesSkippedNoMobile > 0) {
           syncMessage += ` ${data.messagesSkippedNoMobile} entries lacked mobile numbers for PDF sending.`;
         }
-        toast.success(syncMessage);
-        
-        if (data.skipped && data.skipped.length > 0) {
-          toast.warning(`${data.skipped.length} invoices were skipped (possible duplicates)`);
+        if (processed.length > 0) {
+          updateSyncHistory(selectedRecords.filter(record =>
+            processed.includes(`${record.series}-${record.billNo}`)
+          ));
+          toast.success(syncMessage);
+        }
+        if (alreadySynced.length > 0) {
+          toast.info(`${alreadySynced.length} invoices were already in the DBF${data.approvedListUpdated ? ' and have been cleared from this list' : ''}.`);
+        }
+        if (conflicts.length > 0) {
+          toast.error(`Not synced: ${conflicts.join(', ')}. These bill numbers are already used in the DBF by a different bill (party, date or amount differs).`, { autoClose: false });
+        }
+        if (!data.approvedListUpdated) {
+          toast.warning('The invoices are in the DBF, but this list could not be updated. Sync them again to clear them.');
         }
         
-        // Remove synced records from approved section
-        try {
-          const deleteResponse = await fetch(`${baseUrl}/delete-approved-records`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({
-              endpoint: 'invoicing',
-              records: selectedRecords.filter(record => 
-                data.processed.includes(`${record.series}-${record.billNo}`)
-              )
-            })
-          });
-          
-          // Refresh the data
-          if (tableRef.current) {
-            await tableRef.current.refreshData();
-          }
-        } catch (deleteError) {
-          console.error('Error removing synced records:', deleteError);
-          toast.error('Could not remove synced records from approved list');
-        }
+        // The server has already cleared the synced invoices from the approved list
+        await tableRef.current?.refreshData();
       } else {
         toast.error(data.message || 'Failed to sync invoices');
       }
     } catch (error) {
       console.error('Error syncing to DBF:', error);
-      toast.error('Error syncing to DBF files. Check console for details.');
+      // The sync carries on server-side if the connection drops, so show what is really left
+      toast.error('Lost contact with the server during sync. It may still have finished. Wait a minute, refresh, and sync only what is still listed.', { autoClose: false });
+      await tableRef.current?.refreshData();
     } finally {
       setIsSyncing(false);
     }

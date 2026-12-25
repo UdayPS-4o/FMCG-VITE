@@ -5,6 +5,7 @@ const path = require('path');
 const { getCmplData } = require('./utilities');
 const { saveDataToJsonFile, ensureDirectoryExistence } = require('./utilities');
 const { withFileLock, writeJsonAtomic, readJsonArray, DB_LOCK } = require('../utils/jsonFileStore');
+const { removeApprovedInvoices } = require('../lib/approvedInvoices');
 const baseURL = 'http://localhost:8000';
 const jwt = require('jsonwebtoken');
 
@@ -474,6 +475,16 @@ app.post('/delete-approved-records', verifyToken, async (req, res) => {
       return res.status(400).json({ 
         success: false, 
         message: 'Invalid request. Endpoint and records are required.' 
+      });
+    }
+
+    // Bills are matched by number: their ids repeat (see lib/approvedInvoices.js)
+    if (endpoint === 'invoicing') {
+      const deletedCount = await removeApprovedInvoices(records);
+      return res.json({
+        success: true,
+        message: `Successfully removed ${deletedCount} records from approved section`,
+        deletedCount
       });
     }
 
