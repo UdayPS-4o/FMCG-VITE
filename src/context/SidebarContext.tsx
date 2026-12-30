@@ -60,6 +60,9 @@ export const SidebarProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [location.pathname]);
 
   const toggleSidebar = () => {
+    // The mouse is still over the sidebar when it is clicked shut; without this,
+    // hover would hold it open until the mouse leaves.
+    if (isExpanded) setIsHovered(false);
     setIsExpanded((prev) => !prev);
   };
 

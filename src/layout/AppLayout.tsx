@@ -108,8 +108,10 @@ const LayoutContent: React.FC = () => {
           <AppSidebar ref={sidebarRef} />
         </div>
       )}
+      {/* No transition on the margin: animating it re-lays out the whole page every frame,
+          which makes the sidebar crawl on heavy pages like the dashboard. */}
       <div
-        className={`flex-1 transition-all duration-300 ease-in-out flex flex-col ${
+        className={`flex-1 flex flex-col ${
           !shouldHideNavigation && (isExpanded || isHovered) ? "lg:ml-[290px]" : 
           !shouldHideNavigation ? "lg:ml-[90px]" : "ml-0"
         } ${isMobileOpen ? "ml-0" : ""}`}
