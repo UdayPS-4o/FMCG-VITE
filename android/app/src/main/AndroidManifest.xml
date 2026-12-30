@@ -35,6 +35,23 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- Duty tracking: keeps running after the app is swiped away -->
+        <service
+            android:name=".DutyTrackerService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="location" />
+
+        <!-- Restarts duty tracking after a reboot, an app update, or being killed -->
+        <receiver
+            android:name=".TrackerWatchdog"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Background location foreground service is merged in from @capacitor-community/background-geolocation -->
 
     </application>
@@ -59,6 +76,12 @@
 
     <!-- Wake lock to prevent CPU sleeping during location updates -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Ask to be left out of battery saving, which otherwise stops tracking -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- In-app updater: open Android's install screen for a new version -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Receive boot completed to restart background tracking after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

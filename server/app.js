@@ -542,6 +542,9 @@ app.use('/api/dashboard', dashboardRoutes);
 const { router: pushRouter } = require('./routes/push');
 app.use('/api/push', pushRouter);
 
+// Android app: latest version and download, used by the in-app updater
+app.use('/api/app-update', require('./routes/appUpdate'));
+
 // Notification Suite → WA Promotions (WhatsApp carousel templates)
 app.use('/api/wa-promotions', require('./routes/waPromotions'));
 

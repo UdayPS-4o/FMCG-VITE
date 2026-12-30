@@ -8,12 +8,15 @@
 // file, fall back to [] and overwrite everything — wiping other users' live
 // positions and the whole history. Everything here goes through a single
 // in-process queue, and a read failure never results in an overwrite.
+//
+// Phones keep points while they have no signal and send them later, so a point
+// is filed under the time the GPS fix was taken, not the time it reached us.
 
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
 
-const LOCATIONS_DIR = path.join(__dirname, '..', 'db', 'locations');
+const LOCATIONS_DIR = process.env.LOCATIONS_DIR || path.join(__dirname, '..', 'db', 'locations');
 const CURRENT_FILE = path.join(LOCATIONS_DIR, 'current.json');
 const HISTORY_DIR = path.join(LOCATIONS_DIR, 'history');
 const LEGACY_HISTORY_FILE = path.join(LOCATIONS_DIR, 'history.json');
@@ -49,43 +52,80 @@ const writeAtomic = async (file, data) => {
   await fs.rename(tmp, file);
 };
 
-const isBackgroundSource = (source) => source === 'background' || source === 'service-worker';
+const MAX_POINT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+// 'background-app' = the Android app's own tracker, which keeps running after the app is closed
+const isBackgroundSource = (source) => ['background', 'background-app', 'service-worker'].includes(source);
+
+const isCoord = (v, max) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max;
+const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Clean one incoming point, or null if it is unusable. */
+const normalisePoint = (p, nowMs) => {
+  if (!p || !isCoord(p.latitude, 90) || !isCoord(p.longitude, 180)) return null;
+  let fixMs = p.timestamp == null ? nowMs : new Date(p.timestamp).getTime();
+  if (Number.isNaN(fixMs) || fixMs > nowMs) fixMs = nowMs; // phone clock running ahead
+  if (nowMs - fixMs > MAX_POINT_AGE_MS) return null;
+  return {
+    latitude: p.latitude,
+    longitude: p.longitude,
+    accuracy: numOrNull(p.accuracy),
+    timestamp: new Date(fixMs).toISOString(),
+  };
+};
 
 /**
- * Record a position for a user.
- * source: 'foreground' | 'background' | 'service-worker' | 'checkin'
+ * Record one or more positions for a user, in any order and possibly hours late.
+ * An empty list just notes that the phone is still in contact.
+ * Returns the number of points stored.
+ * source: 'foreground' | 'background' | 'background-app' | 'service-worker' | 'checkin'
  */
-const recordLocation = (userId, userName, location, source = 'foreground') =>
+const recordLocations = (userId, userName, rawPoints, source = 'foreground') =>
   enqueue(async () => {
     const map = loadCurrent();
     const now = new Date();
     const nowIso = now.toISOString();
-    const isBackgroundTracking = isBackgroundSource(source);
+    const key = String(userId);
+    const previous = map.get(key);
 
-    map.set(String(userId), {
-      userId,
-      userName,
-      currentLocation: location,
-      lastUpdated: nowIso,
-      source,
-      isBackgroundTracking,
-    });
+    const points = rawPoints
+      .map((p) => normalisePoint(p, now.getTime()))
+      .filter(Boolean)
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    if (!points.length && !previous) return 0;
 
+    // History first: if this fails the phone keeps the points and sends them again.
+    const byDay = new Map();
+    for (const p of points) {
+      const day = istDate(new Date(p.timestamp));
+      const line = JSON.stringify({ userId, userName, ...p, receivedAt: nowIso, source });
+      byDay.set(day, (byDay.get(day) || '') + line + '\n');
+    }
     await fs.mkdir(HISTORY_DIR, { recursive: true });
-    await writeAtomic(CURRENT_FILE, JSON.stringify([...map.values()], null, 2));
+    for (const [day, lines] of byDay) {
+      await fs.appendFile(path.join(HISTORY_DIR, `${day}.jsonl`), lines);
+    }
 
-    const line = JSON.stringify({
+    // A late point must not replace a newer position.
+    const newest = points[points.length - 1];
+    const previousFix = previous?.currentLocation?.timestamp;
+    const previousMs = previousFix == null ? NaN : new Date(previousFix).getTime();
+    const isNewer = newest && !(previousMs > new Date(newest.timestamp).getTime());
+
+    map.set(key, {
       userId,
       userName,
-      latitude: location.latitude,
-      longitude: location.longitude,
-      accuracy: location.accuracy ?? null,
-      deviceTime: location.timestamp ?? null,
-      timestamp: nowIso,
-      source,
+      currentLocation: isNewer ? newest : previous.currentLocation,
+      lastUpdated: nowIso,
+      source: isNewer ? source : previous.source,
+      isBackgroundTracking: isNewer ? isBackgroundSource(source) : previous.isBackgroundTracking,
     });
-    await fs.appendFile(path.join(HISTORY_DIR, `${istDate(now)}.jsonl`), line + '\n');
+    await writeAtomic(CURRENT_FILE, JSON.stringify([...map.values()], null, 2));
+    return points.length;
   });
+
+const recordLocation = (userId, userName, location, source) =>
+  recordLocations(userId, userName, [location], source);
 
 const getCurrentLocations = () => [...loadCurrent().values()];
 
@@ -93,11 +133,20 @@ const getCurrentLocations = () => [...loadCurrent().values()];
 const getRoute = async (userId, date) => {
   const uid = String(userId);
   const points = [];
+  const seen = new Set();
 
   const push = (p) => {
     if (String(p.userId) !== uid) return;
     if (typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return;
-    points.push(p);
+    // Older lines carry the arrival time in timestamp and the GPS time in deviceTime
+    const deviceMs = p.deviceTime ? new Date(p.deviceTime).getTime() : NaN;
+    const timestamp = deviceMs < new Date(p.timestamp).getTime() ? new Date(deviceMs).toISOString() : p.timestamp;
+    if (istDate(new Date(timestamp)) !== date) return;
+    // The same fix can arrive more than once (retries, several senders)
+    const key = `${timestamp}|${p.latitude}|${p.longitude}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    points.push({ ...p, timestamp });
   };
 
   try {
@@ -131,4 +180,4 @@ const getRoute = async (userId, date) => {
   return points;
 };
 
-module.exports = { recordLocation, getCurrentLocations, getRoute, istDate };
+module.exports = { recordLocation, recordLocations, getCurrentLocations, getRoute, istDate };

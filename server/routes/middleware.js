@@ -15,6 +15,7 @@ const PUBLIC_API_PATHS = [
   '/api/test-details/',
   '/api/app/',          // App routes have their own auth — exclude from global middleware
   '/api/invoice-pdfs/', // Public PDF hosting for AOC WhatsApp API (no session needed)
+  '/api/app-update/',   // Android app version and download; the phone's browser has no login
   '/api/salary/payout-webhook', // RazorpayX payout webhook, checked by signature
 ];
 

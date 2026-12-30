@@ -332,6 +332,19 @@ const PresentDaysTooltip: React.FC<{ userId: number; month: string; targetValue:
   );
 };
 
+const formatAgo = (minutes: number) => {
+  if (minutes < 60) return `${Math.round(minutes)}m`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ${Math.round(minutes % 60)}m`;
+  return `${Math.round(minutes / (24 * 60))} days`;
+};
+
+// Why a phone went quiet, judging by what last reported from it
+const offlineReason = (source: string) => {
+  if (source === 'background-app') return 'Phone is off or has no signal; the route fills in when it reconnects.';
+  if (source === 'background') return 'Old app: tracking stops when the app is closed. Install the new app.';
+  return 'Browser or old app: tracks only while open. Install the new app.';
+};
+
 const AdminAttendance: React.FC = () => {
   const navigate = useNavigate();
   const { user, hasAccess } = useAuth();
@@ -736,8 +749,8 @@ const AdminAttendance: React.FC = () => {
         bgColor: 'bg-yellow-100',
         icon: isBackgroundTracking ? '🟡' : '🟠',
         description: isBackgroundTracking
-          ? `Recently active with background tracking (${Math.round(diffMinutes)}m ago)`
-          : `Recently active (${Math.round(diffMinutes)}m ago)`
+          ? `Recently active with background tracking (${formatAgo(diffMinutes)} ago)`
+          : `Recently active (${formatAgo(diffMinutes)} ago)`
       };
     } else {
       return {
@@ -745,7 +758,7 @@ const AdminAttendance: React.FC = () => {
         color: 'text-red-800',
         bgColor: 'bg-red-100',
         icon: '🔴',
-        description: `Last seen ${Math.round(diffMinutes)}m ago${isBackgroundTracking ? ' (had background tracking)' : ''}`
+        description: `Last contact ${formatAgo(diffMinutes)} ago. ${offlineReason(source)}`
       };
     }
   };
@@ -1987,7 +2000,7 @@ const AdminAttendance: React.FC = () => {
                       <th scope="col" className="px-6 py-3">User</th>
                       <th scope="col" className="px-6 py-3">Status</th>
                       <th scope="col" className="px-6 py-3">Current Location</th>
-                      <th scope="col" className="px-6 py-3">Last Updated</th>
+                      <th scope="col" className="px-6 py-3">Location Time</th>
                       <th scope="col" className="px-6 py-3">Actions</th>
                     </tr>
                   </thead>
@@ -2028,7 +2041,7 @@ const AdminAttendance: React.FC = () => {
                             )}
                           </td>
                           <td className="px-6 py-4">
-                            {new Date(location.lastUpdated).toLocaleString()}
+                            {new Date(location.currentLocation?.timestamp || location.lastUpdated).toLocaleString()}
                           </td>
                           <td className="px-6 py-4">
                             <div className="flex flex-col gap-1 items-start">

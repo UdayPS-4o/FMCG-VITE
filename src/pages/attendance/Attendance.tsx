@@ -7,7 +7,6 @@ import constants from '../../constants';
 import Toast from '../../components/ui/toast/Toast';
 import useLocationTracking from '../../hooks/useLocationTracking';
 import useAttendanceCheck from '../../hooks/useAttendanceCheck';
-import useBackgroundLocationTracking from '../../hooks/useBackgroundLocationTracking';
 import { PulseLoadAnimation } from '../../components/ui/loading';
 import ApplyLeaveModal from '../../components/attendance/ApplyLeaveModal';
 
@@ -178,8 +177,6 @@ const Attendance: React.FC = () => {
   const { hasMarkedToday } = useAttendanceCheck();
 
   const { lastPosition, startTracking, stopTracking } = useLocationTracking();
-  // Background tracking auto-enables itself; no UI for it on this page
-  useBackgroundLocationTracking();
 
   // Keep the header clock current
   useEffect(() => {

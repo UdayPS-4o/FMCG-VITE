@@ -532,6 +532,26 @@ app.post('/api/attendance/location/update', verifyToken, async (req, res) => {
   }
 });
 
+// Phones send points in batches, including ones saved while they had no signal.
+// An empty batch means "still running, nothing new" and only refreshes last contact.
+app.post('/api/attendance/location/batch', verifyToken, async (req, res) => {
+  try {
+    const { points, source } = req.body;
+    if (!Array.isArray(points) || points.length > 500) {
+      return res.status(400).json({ success: false, message: 'points must be a list of at most 500' });
+    }
+    const users = JSON.parse(await fs.readFile(path.join(__dirname, '..', 'db', 'users.json'), 'utf8'));
+    const user = users.find(u => u.id === req.user.userId);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const stored = await locationStore.recordLocations(user.id, user.name, points, source);
+    res.status(200).json({ success: true, stored });
+  } catch (error) {
+    console.error('Error saving location batch:', error);
+    res.status(500).json({ success: false, message: 'Failed to save locations' });
+  }
+});
+
 // Helper function to update user location (serialised + atomic, see locationStore.js)
 const updateUserLocation = (userId, userName, location, source = 'foreground') =>
   locationStore.recordLocation(userId, userName, location, source);

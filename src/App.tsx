@@ -36,6 +36,7 @@ import CashPaymentApproved from "./pages/approved/CashPaymentApproved";
 import PrintCashReceipt from "./pages/print/PrintCashReceipt";
 import AddUser from "./pages/add-user/AddUser";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import AppUpdatePrompt from "./components/common/AppUpdatePrompt";
 import PdfInvoicePrintPage from './pages/print/PdfInvoicePrintPage';
 import PrintBulkCashReceipts from "./pages/print/PrintBulkCashReceipts";
 import DbfPrint from "./pages/database/DbfPrint";
@@ -503,6 +504,7 @@ export default function App() {
   return (
     <>
       <ToastContainer position="bottom-right" autoClose={3000} />
+      <AppUpdatePrompt />
       <Router>
         <AuthProvider>
           <ScrollToTop />

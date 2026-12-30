@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import constants from '../constants';
 import { clearLastRoute } from '../utils/lastRoute';
+import liveLocationTracker from '../services/liveLocationTracker';
 
 // Store credentials in native SharedPreferences so background.js CapacitorKV can read them
 const saveCredentialsForBackground = async (token: string, userId: string | number) => {
@@ -234,6 +235,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Logout function
   const logout = async () => {
+    // The Android tracker outlives this page, so end it before anything else
+    await liveLocationTracker.stop();
     try {
       const token = getToken();
       const response = await fetch(constants.baseURL + '/api/logout', {

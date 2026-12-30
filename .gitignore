@@ -37,6 +37,9 @@ server/db
 server/.env
 server/db
 
+# Published Android app, made by server/scripts/publish-apk.js
+server/app-release/
+
 public
 
 # Runtime-generated folders — logs and WhatsApp media
